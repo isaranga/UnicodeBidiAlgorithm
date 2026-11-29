@@ -25,6 +25,7 @@ Demo:
 
 import unicodedata
 from dataclasses import dataclass
+from typing import NamedTuple
 
 # Formatting of the verbose-mode tables; not part of the algorithm itself.
 from verbose_table import print_table, print_isolating_run_sequences, format_char_for_table
@@ -47,6 +48,13 @@ class CharacterInfo:
     original_type:   str   # Bidi_Class from unicodedata.bidirectional(); set once, never mutated
     character_type:  str   # working Bidi_Class; mutated by each phase
     embedding_level: int   # assigned in X phase, adjusted in I phase
+
+
+class DirectionalStatus(NamedTuple):
+    """One entry of the directional status stack used by rules X1-X8."""
+    level:    int    # embedding level
+    override: str    # directional override status: 'neutral', 'left-to-right' or 'right-to-left'
+    isolate:  bool   # directional isolate status: True if pushed by an isolate initiator
 
 
 # ============================================================
@@ -175,6 +183,28 @@ def _resolve_fsi_direction(chars: list[CharacterInfo], fsi_index: int) -> str:
     return 'LRI'  # default
 
 
+def _apply_override(ci: CharacterInfo, override: str) -> None:
+    """
+    X5a-X6a: If the directional override status is not neutral, reset the
+    character's type to L (left-to-right override) or R (right-to-left override).
+    """
+    if override == 'left-to-right':
+        ci.character_type = 'L'
+    elif override == 'right-to-left':
+        ci.character_type = 'R'
+
+
+def _apply_x9(chars: list[CharacterInfo]) -> None:
+    """
+    X9: Remove the explicit embedding and override characters (RLE, LRE, RLO,
+    LRO, PDF) and BN. They stay in chars, but their character_type becomes
+    'BN', and the later rules leave them out.
+    """
+    for ci in chars:
+        if ci.original_type in X9_REMOVE_TYPES:
+            ci.character_type = 'BN'
+
+
 def apply_explicit_levels(chars: list[CharacterInfo], paragraph_embedding_level: int,
                           verbose: bool = False) -> None:
     """
@@ -188,7 +218,7 @@ def apply_explicit_levels(chars: list[CharacterInfo], paragraph_embedding_level:
     level from X1) and one for the types.
     """
     # X1: Initialize
-    stack = [(paragraph_embedding_level, 'neutral', False)]
+    stack = [DirectionalStatus(level=paragraph_embedding_level, override='neutral', isolate=False)]
     overflow_isolate_count = 0
     overflow_embedding_count = 0
     valid_isolate_count = 0
@@ -201,14 +231,18 @@ def apply_explicit_levels(chars: list[CharacterInfo], paragraph_embedding_level:
 
     for ci in chars:
         t = ci.character_type
-        level, override, is_isolate = stack[-1]
+        current = stack[-1]
+        level = current.level
 
         # X2: RLE pushes a new right-to-left embedding level onto the stack
         if t == 'RLE':
             ci.embedding_level = level
             new_level = _least_greater_odd(level)
-            if new_level <= MAX_DEPTH and overflow_isolate_count == 0 and overflow_embedding_count == 0:
-                stack.append((new_level, 'neutral', False))
+            # The spec's test, used by X2-X5c: the initiator "is valid" if the
+            # new level is at most MAX_DEPTH and both overflow counts are zero.
+            is_valid = new_level <= MAX_DEPTH and overflow_isolate_count == 0 and overflow_embedding_count == 0
+            if is_valid:
+                stack.append(DirectionalStatus(level=new_level, override='neutral', isolate=False))
             else:
                 if overflow_isolate_count == 0:
                     overflow_embedding_count += 1
@@ -217,8 +251,9 @@ def apply_explicit_levels(chars: list[CharacterInfo], paragraph_embedding_level:
         elif t == 'LRE':
             ci.embedding_level = level
             new_level = _least_greater_even(level)
-            if new_level <= MAX_DEPTH and overflow_isolate_count == 0 and overflow_embedding_count == 0:
-                stack.append((new_level, 'neutral', False))
+            is_valid = new_level <= MAX_DEPTH and overflow_isolate_count == 0 and overflow_embedding_count == 0
+            if is_valid:
+                stack.append(DirectionalStatus(level=new_level, override='neutral', isolate=False))
             else:
                 if overflow_isolate_count == 0:
                     overflow_embedding_count += 1
@@ -227,8 +262,9 @@ def apply_explicit_levels(chars: list[CharacterInfo], paragraph_embedding_level:
         elif t == 'RLO':
             ci.embedding_level = level
             new_level = _least_greater_odd(level)
-            if new_level <= MAX_DEPTH and overflow_isolate_count == 0 and overflow_embedding_count == 0:
-                stack.append((new_level, 'right-to-left', False))
+            is_valid = new_level <= MAX_DEPTH and overflow_isolate_count == 0 and overflow_embedding_count == 0
+            if is_valid:
+                stack.append(DirectionalStatus(level=new_level, override='right-to-left', isolate=False))
             else:
                 if overflow_isolate_count == 0:
                     overflow_embedding_count += 1
@@ -237,8 +273,9 @@ def apply_explicit_levels(chars: list[CharacterInfo], paragraph_embedding_level:
         elif t == 'LRO':
             ci.embedding_level = level
             new_level = _least_greater_even(level)
-            if new_level <= MAX_DEPTH and overflow_isolate_count == 0 and overflow_embedding_count == 0:
-                stack.append((new_level, 'left-to-right', False))
+            is_valid = new_level <= MAX_DEPTH and overflow_isolate_count == 0 and overflow_embedding_count == 0
+            if is_valid:
+                stack.append(DirectionalStatus(level=new_level, override='left-to-right', isolate=False))
             else:
                 if overflow_isolate_count == 0:
                     overflow_embedding_count += 1
@@ -246,28 +283,24 @@ def apply_explicit_levels(chars: list[CharacterInfo], paragraph_embedding_level:
         # X5a: RLI pushes a right-to-left isolate entry onto the stack
         elif t == 'RLI':
             ci.embedding_level = level
-            if override == 'left-to-right':
-                ci.character_type = 'L'
-            elif override == 'right-to-left':
-                ci.character_type = 'R'
+            _apply_override(ci, current.override)
             new_level = _least_greater_odd(level)
-            if new_level <= MAX_DEPTH and overflow_isolate_count == 0 and overflow_embedding_count == 0:
+            is_valid = new_level <= MAX_DEPTH and overflow_isolate_count == 0 and overflow_embedding_count == 0
+            if is_valid:
                 valid_isolate_count += 1
-                stack.append((new_level, 'neutral', True))
+                stack.append(DirectionalStatus(level=new_level, override='neutral', isolate=True))
             else:
                 overflow_isolate_count += 1
 
         # X5b: LRI pushes a left-to-right isolate entry onto the stack
         elif t == 'LRI':
             ci.embedding_level = level
-            if override == 'left-to-right':
-                ci.character_type = 'L'
-            elif override == 'right-to-left':
-                ci.character_type = 'R'
+            _apply_override(ci, current.override)
             new_level = _least_greater_even(level)
-            if new_level <= MAX_DEPTH and overflow_isolate_count == 0 and overflow_embedding_count == 0:
+            is_valid = new_level <= MAX_DEPTH and overflow_isolate_count == 0 and overflow_embedding_count == 0
+            if is_valid:
                 valid_isolate_count += 1
-                stack.append((new_level, 'neutral', True))
+                stack.append(DirectionalStatus(level=new_level, override='neutral', isolate=True))
             else:
                 overflow_isolate_count += 1
 
@@ -276,19 +309,17 @@ def apply_explicit_levels(chars: list[CharacterInfo], paragraph_embedding_level:
             direction = _resolve_fsi_direction(chars, ci.index)
             ci.character_type = direction
             ci.embedding_level = level
-            if override == 'left-to-right':
-                ci.character_type = 'L'
-            elif override == 'right-to-left':
-                ci.character_type = 'R'
+            _apply_override(ci, current.override)
             # Level is determined by the resolved direction, not by the
             # (possibly overridden) character_type above.
             if direction == 'RLI':
                 new_level = _least_greater_odd(level)
             else:
                 new_level = _least_greater_even(level)
-            if new_level <= MAX_DEPTH and overflow_isolate_count == 0 and overflow_embedding_count == 0:
+            is_valid = new_level <= MAX_DEPTH and overflow_isolate_count == 0 and overflow_embedding_count == 0
+            if is_valid:
                 valid_isolate_count += 1
-                stack.append((new_level, 'neutral', True))
+                stack.append(DirectionalStatus(level=new_level, override='neutral', isolate=True))
             else:
                 overflow_isolate_count += 1
 
@@ -298,16 +329,13 @@ def apply_explicit_levels(chars: list[CharacterInfo], paragraph_embedding_level:
                 overflow_isolate_count -= 1
             elif valid_isolate_count > 0:
                 overflow_embedding_count = 0
-                while not stack[-1][2]:  # pop until isolate entry
+                while not stack[-1].isolate:  # pop embeddings until the isolate entry
                     stack.pop()
-                stack.pop()
+                stack.pop()  # pop the isolate entry itself
                 valid_isolate_count -= 1
-            level, override, is_isolate = stack[-1]
-            ci.embedding_level = level
-            if override == 'left-to-right':
-                ci.character_type = 'L'
-            elif override == 'right-to-left':
-                ci.character_type = 'R'
+            # The PDI gets the level and override of the entry now on top.
+            ci.embedding_level = stack[-1].level
+            _apply_override(ci, stack[-1].override)
 
         # X7: PDF closes the matching embedding entry
         elif t == 'PDF':
@@ -315,28 +343,26 @@ def apply_explicit_levels(chars: list[CharacterInfo], paragraph_embedding_level:
                 pass
             elif overflow_embedding_count > 0:
                 overflow_embedding_count -= 1
-            elif not is_isolate and len(stack) >= 2:
+            elif not current.isolate and len(stack) >= 2:
                 stack.pop()
             # Assign the level of the new stack top (after any pop).  X9
             # removes the PDF, so this level takes no part in the later rules.
-            ci.embedding_level = stack[-1][0]
+            ci.embedding_level = stack[-1].level
 
         # X8: paragraph separator resets to paragraph embedding level
         elif t == 'B':
             ci.embedding_level = paragraph_embedding_level
 
-        # X6: all other characters get the current level; apply override type if active
+        # X6: all other characters get the current level; apply override type if active.
+        # This rule covers every type not handled above, so it comes last, as the
+        # final else. The spec also excludes BN from X6, but BN characters land here
+        # too. That is harmless: X9 (below) resets their type to BN, and the later
+        # rules ignore removed characters.
         else:
             ci.embedding_level = level
-            if override == 'left-to-right':
-                ci.character_type = 'L'
-            elif override == 'right-to-left':
-                ci.character_type = 'R'
+            _apply_override(ci, current.override)
 
-    # X9: replace explicit formatting types and BN with 'BN' in character_type
-    for ci in chars:
-        if ci.original_type in X9_REMOVE_TYPES:
-            ci.character_type = 'BN'
+    _apply_x9(chars)
 
     if verbose:
         print("=== Phase X: Explicit Embedding Levels ===")
