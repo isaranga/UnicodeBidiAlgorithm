@@ -57,6 +57,8 @@ levels, reordered, para_level, visual_order = apply_bidi_algorithm("Hello שלו
 | `para_level` | The paragraph embedding level: `0` = left-to-right, `1` = right-to-left |
 | `visual_order` | For each visual position, the index of the input character shown there |
 
+The characters removed by rule X9 (the embedding and override controls LRE, RLE, LRO, RLO and PDF, and type BN) have no level: their entry in `levels` is `None` (the demo prints it as `x`), so that `levels` still lines up with the input. They are left out of `reordered` and `visual_order`.
+
 By default the paragraph direction is detected from the first strong character (rules P2–P3). Pass `paragraph_embedding_level=0` or `1` to force it.
 
 `apply_bidi_algorithm` handles one paragraph. If your text may contain several (for example, several lines), split it first with `split_into_paragraphs` (rule P1) and run each part; each paragraph then gets its own direction:
@@ -70,7 +72,7 @@ for paragraph in split_into_paragraphs("שלום\nHello"):
 
 ## Tracing the algorithm
 
-Pass `verbose=True` to see every rule as it runs. Rules that change nothing print a single line; rules that do change something print a table showing each character's index, its code point, the character itself, its type (or level) before and after the rule, and its embedding level. Changed cells are highlighted in the terminal. Phase X prints two tables, one for the levels it assigns and one for the types it changes, so that an embedding or isolate shows up even when no type changes. Rule X10 then lists the isolating run sequences, one line each, with their level, characters and `sos`/`eos`, followed by the characters removed by X9, which belong to no sequence.
+Pass `verbose=True` to see every rule as it runs. Rules that change nothing print a single line; rules that do change something print a table showing each character's index, its code point, the character itself, its type (or level) before and after the rule, and its embedding level. Changed cells are highlighted in the terminal. Phase X prints two tables, one for the levels it assigns and one for the types it changes, so that an embedding or isolate shows up even when no type changes. Rule X10 then lists the isolating run sequences, one line each, with their level, characters and `sos`/`eos`, followed by the characters removed by X9, which belong to no sequence. From rule I1 on, the tables show `x` as the level of those removed characters.
 
 ```python
 apply_bidi_algorithm("שלום 123 Hi", verbose=True)

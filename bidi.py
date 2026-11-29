@@ -28,7 +28,8 @@ from dataclasses import dataclass
 from typing import NamedTuple
 
 # Formatting of the verbose-mode tables; not part of the algorithm itself.
-from verbose_table import print_table, print_isolating_run_sequences, format_char_for_table
+from verbose_table import (print_table, print_isolating_run_sequences,
+                           format_char_for_table, format_level_for_table)
 
 # Three lookup tables are read, at import time, from the Unicode Character
 # Database (UCD) files kept unchanged in the ucd/ folder (see ucd_data.py for how):
@@ -948,7 +949,7 @@ def apply_neutral_rules(chars: list[CharacterInfo], sequences: list[dict],
 def _apply_i1(chars: list[CharacterInfo], verbose: bool = False) -> None:
     """I1: For characters at an even (L) level — R goes up one, AN and EN go up two."""
     if verbose:
-        before = [ci.embedding_level for ci in chars]
+        before = [format_level_for_table(ci) for ci in chars]
     for ci in chars:
         if ci.character_type == 'BN':
             continue
@@ -958,14 +959,14 @@ def _apply_i1(chars: list[CharacterInfo], verbose: bool = False) -> None:
             elif ci.character_type in ('AN', 'EN'):
                 ci.embedding_level += 2
     if verbose:
-        after = [ci.embedding_level for ci in chars]
-        print_table("I1", chars, [str(l) for l in before], [str(l) for l in after])
+        after = [format_level_for_table(ci) for ci in chars]
+        print_table("I1", chars, before, after, after_x9=True)
 
 
 def _apply_i2(chars: list[CharacterInfo], verbose: bool = False) -> None:
     """I2: For characters at an odd (R) level — L, EN, and AN go up one."""
     if verbose:
-        before = [ci.embedding_level for ci in chars]
+        before = [format_level_for_table(ci) for ci in chars]
     for ci in chars:
         if ci.character_type == 'BN':
             continue
@@ -973,8 +974,8 @@ def _apply_i2(chars: list[CharacterInfo], verbose: bool = False) -> None:
             if ci.character_type in ('L', 'EN', 'AN'):
                 ci.embedding_level += 1
     if verbose:
-        after = [ci.embedding_level for ci in chars]
-        print_table("I2", chars, [str(l) for l in before], [str(l) for l in after])
+        after = [format_level_for_table(ci) for ci in chars]
+        print_table("I2", chars, before, after, after_x9=True)
 
 
 def apply_implicit_rules(chars: list[CharacterInfo], verbose: bool = False) -> None:
@@ -1035,12 +1036,11 @@ def _apply_l2(chars: list[CharacterInfo]) -> None:
     L2: From highest to lowest odd level, reverse each maximal contiguous
     sequence of chars at that level or higher.
 
-    BN characters (removed by rule X9) are transparent to this algorithm:
-    they are excluded from run detection so they do not split runs of
-    visible characters at higher embedding levels.  After reordering the
-    visible characters, BN characters are left in their original relative
-    positions within the chars list (they will be filtered out by the
-    caller when building the final visual string).
+    Characters removed by rule X9 are left out of run detection, so they
+    do not split runs of visible characters at higher embedding levels.
+    After reordering the visible characters, the removed characters are
+    left in their original slots in the chars list; apply_reorder_rules
+    leaves them out of the visual order and the reordered text.
     """
     if not chars:
         return
@@ -1124,6 +1124,9 @@ def apply_reorder_rules(
     """
     L2-L4: Apply visual reordering (L1 must be applied before calling).
 
+    Characters removed by rule X9 (RLE, LRE, RLO, LRO, PDF, BN) have no
+    place in the visual order, so they are left out of both results.
+
     Returns:
         (reordered_text, visual_order)
         reordered_text: the characters in visual order, with L4 mirroring applied
@@ -1139,16 +1142,24 @@ def apply_reorder_rules(
     if verbose:
         # For each character, report its position before L2 (its logical
         # index) and its position after L2 (where it is displayed).
+        # Characters removed by X9 are not displayed, so they get 'x'.
         visual_position_of = {}
-        for position, ci in enumerate(chars):
-            visual_position_of[ci.index] = position
+        position = 0
+        for ci in chars:
+            if ci.original_type not in X9_REMOVE_TYPES:
+                visual_position_of[ci.index] = position
+                position += 1
         before_positions = []
         after_positions = []
         for ci in logical_chars:
             before_positions.append(str(ci.index))
-            after_positions.append(str(visual_position_of[ci.index]))
+            if ci.index in visual_position_of:
+                after_positions.append(str(visual_position_of[ci.index]))
+            else:
+                after_positions.append('x')
         print("=== After L2: Visual Reorder ===")
-        print_table("L2", logical_chars, before_positions, after_positions)
+        print_table("L2", logical_chars, before_positions, after_positions,
+                    after_x9=True)
 
     _apply_l3(chars)
 
@@ -1160,13 +1171,21 @@ def apply_reorder_rules(
         after_chars = [format_char_for_table(ci.character)
                        for ci in logical_chars]
         print("=== After L4: Mirror ===")
-        print_table("L4", logical_chars, before_chars, after_chars)
+        print_table("L4", logical_chars, before_chars, after_chars,
+                    after_x9=True)
 
     # The list is now in visual order.  Each CharacterInfo still remembers
     # its logical position in ci.index, so we can report both the displayed
     # text (including mirrored glyphs) and where each character came from.
-    reordered_text = ''.join(ci.character for ci in chars)
-    visual_order = [ci.index for ci in chars]
+    # Rule X9 removed the embedding and override controls (and BN), so they
+    # are not part of the displayed text.
+    reordered_text = ''
+    visual_order = []
+    for ci in chars:
+        if ci.original_type in X9_REMOVE_TYPES:
+            continue
+        reordered_text += ci.character
+        visual_order.append(ci.index)
 
     return reordered_text, visual_order
 
@@ -1179,7 +1198,7 @@ def apply_bidi_algorithm(
     text: str,
     verbose: bool = False,
     paragraph_embedding_level: int | None = None,
-) -> tuple[list[int], str, int, list[int]]:
+) -> tuple[list[int | None], str, int, list[int]]:
     """
     Apply the Unicode Bidirectional Algorithm (UAX #9) to one paragraph.
 
@@ -1194,10 +1213,13 @@ def apply_bidi_algorithm(
     Returns:
         (logical_levels, reordered_text, paragraph_level, visual_order)
         logical_levels: resolved embedding levels in logical (input) order, after L1 resets
+            (one per input character; None for each character removed by X9)
         reordered_text: visually reordered string, with L4 mirroring applied
+            (without the characters removed by X9)
         paragraph_level: resolved paragraph embedding level (0=LTR, 1=RTL)
         visual_order: for each visual position, the logical index of the
-            character shown there (so reordered_text[k] comes from text[visual_order[k]])
+            character shown there (so reordered_text[k] comes from text[visual_order[k]]);
+            the characters removed by X9 have no visual position
     """
     if not text:
         if paragraph_embedding_level is not None:
@@ -1257,13 +1279,19 @@ def apply_bidi_algorithm(
     # reset levels are part of the "resolved" levels that conformance tests
     # check.  Apply L1 now, capture levels, then run L2-L4 for reordering.
     if verbose:
-        before_levels = [str(ci.embedding_level) for ci in chars]
+        before_levels = [format_level_for_table(ci) for ci in chars]
     _apply_l1(chars, paragraph_level)
     if verbose:
-        after_levels = [str(ci.embedding_level) for ci in chars]
+        after_levels = [format_level_for_table(ci) for ci in chars]
         print("=== After L1: Level Reset ===")
-        print_table("L1", chars, before_levels, after_levels)
-    logical_levels = [ci.embedding_level for ci in chars]
+        print_table("L1", chars, before_levels, after_levels, after_x9=True)
+    # Characters removed by X9 have no level in the result: None.
+    logical_levels = []
+    for ci in chars:
+        if ci.original_type in X9_REMOVE_TYPES:
+            logical_levels.append(None)
+        else:
+            logical_levels.append(ci.embedding_level)
 
     reordered_text, visual_order = apply_reorder_rules(chars, verbose=verbose)
 

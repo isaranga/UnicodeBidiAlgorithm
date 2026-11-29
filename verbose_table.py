@@ -37,6 +37,20 @@ def format_char_for_table(ch: str) -> str:
     return ch
 
 
+def format_level_for_table(ci) -> str:
+    """
+    Return how a character's embedding level is shown in a verbose table
+    printed after rule X9.
+
+    Once rule X9 has removed a character (its character_type is then BN),
+    it has no level, so it is shown as 'x', as in the Unicode conformance
+    files.
+    """
+    if ci.character_type == 'BN':
+        return 'x'
+    return str(ci.embedding_level)
+
+
 def display_width(text: str) -> int:
     """
     Return the number of terminal columns text occupies.
@@ -115,15 +129,19 @@ def print_isolating_run_sequences(sequences: list[dict], chars: list) -> None:
 
 def print_table(rule_name: str, chars: list,
                 types_before: list[str], types_after: list[str],
-                irs_label: str = '') -> None:
+                irs_label: str = '', after_x9: bool = False) -> None:
     """
     Print a before/after table showing the effect of a single rule application.
 
     chars is a list of bidi.CharacterInfo objects; only their index,
-    character and embedding_level are read.  types_before and types_after are
-    parallel lists of Bidi type strings, one entry per element of chars.
+    character, character_type and embedding_level are read.  types_before
+    and types_after are parallel lists of Bidi type strings, one entry per
+    element of chars.
     irs_label, when provided, is appended to the header to identify the
     isolating run sequence (e.g. "IRS level=2").
+    after_x9, when True, shows the Level of each character removed by rule
+    X9 as 'x' (see format_level_for_table).  The tables of phases P and X
+    leave it False, so they show the levels the X rules assigned.
 
     Prints nothing beyond the header line when types_before == types_after.
     Changed cells in the After row are highlighted with BOLD_YELLOW ANSI colour.
@@ -149,7 +167,12 @@ def print_table(rule_name: str, chars: list,
     before_cells = list(types_before)
     after_cells = list(types_after)
     after_changed = [b != a for b, a in zip(types_before, types_after)]
-    level_cells = [str(ci.embedding_level) for ci in chars]
+    level_cells = []
+    for ci in chars:
+        if after_x9:
+            level_cells.append(format_level_for_table(ci))
+        else:
+            level_cells.append(str(ci.embedding_level))
 
     # Compute column widths
     col_widths = []
