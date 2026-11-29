@@ -353,7 +353,11 @@ def apply_explicit_levels(chars: list[CharacterInfo], paragraph_embedding_level:
         elif t == 'B':
             ci.embedding_level = paragraph_embedding_level
 
-        # X6: all other characters get the current level; apply override type if active
+        # X6: all other characters get the current level; apply override type if active.
+        # This rule covers every type not handled above, so it comes last, as the
+        # final else. The spec also excludes BN from X6, but BN characters land here
+        # too. That is harmless: X9 (below) resets their type to BN, and the later
+        # rules ignore removed characters.
         else:
             ci.embedding_level = level
             _apply_override(ci, current.override)
