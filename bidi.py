@@ -238,7 +238,10 @@ def apply_explicit_levels(chars: list[CharacterInfo], paragraph_embedding_level:
         if t == 'RLE':
             ci.embedding_level = level
             new_level = _least_greater_odd(level)
-            if new_level <= MAX_DEPTH and overflow_isolate_count == 0 and overflow_embedding_count == 0:
+            # The spec's test, used by X2-X5c: the initiator "is valid" if the
+            # new level is at most MAX_DEPTH and both overflow counts are zero.
+            is_valid = new_level <= MAX_DEPTH and overflow_isolate_count == 0 and overflow_embedding_count == 0
+            if is_valid:
                 stack.append(DirectionalStatus(level=new_level, override='neutral', isolate=False))
             else:
                 if overflow_isolate_count == 0:
@@ -248,7 +251,8 @@ def apply_explicit_levels(chars: list[CharacterInfo], paragraph_embedding_level:
         elif t == 'LRE':
             ci.embedding_level = level
             new_level = _least_greater_even(level)
-            if new_level <= MAX_DEPTH and overflow_isolate_count == 0 and overflow_embedding_count == 0:
+            is_valid = new_level <= MAX_DEPTH and overflow_isolate_count == 0 and overflow_embedding_count == 0
+            if is_valid:
                 stack.append(DirectionalStatus(level=new_level, override='neutral', isolate=False))
             else:
                 if overflow_isolate_count == 0:
@@ -258,7 +262,8 @@ def apply_explicit_levels(chars: list[CharacterInfo], paragraph_embedding_level:
         elif t == 'RLO':
             ci.embedding_level = level
             new_level = _least_greater_odd(level)
-            if new_level <= MAX_DEPTH and overflow_isolate_count == 0 and overflow_embedding_count == 0:
+            is_valid = new_level <= MAX_DEPTH and overflow_isolate_count == 0 and overflow_embedding_count == 0
+            if is_valid:
                 stack.append(DirectionalStatus(level=new_level, override='right-to-left', isolate=False))
             else:
                 if overflow_isolate_count == 0:
@@ -268,7 +273,8 @@ def apply_explicit_levels(chars: list[CharacterInfo], paragraph_embedding_level:
         elif t == 'LRO':
             ci.embedding_level = level
             new_level = _least_greater_even(level)
-            if new_level <= MAX_DEPTH and overflow_isolate_count == 0 and overflow_embedding_count == 0:
+            is_valid = new_level <= MAX_DEPTH and overflow_isolate_count == 0 and overflow_embedding_count == 0
+            if is_valid:
                 stack.append(DirectionalStatus(level=new_level, override='left-to-right', isolate=False))
             else:
                 if overflow_isolate_count == 0:
@@ -279,7 +285,8 @@ def apply_explicit_levels(chars: list[CharacterInfo], paragraph_embedding_level:
             ci.embedding_level = level
             _apply_override(ci, current.override)
             new_level = _least_greater_odd(level)
-            if new_level <= MAX_DEPTH and overflow_isolate_count == 0 and overflow_embedding_count == 0:
+            is_valid = new_level <= MAX_DEPTH and overflow_isolate_count == 0 and overflow_embedding_count == 0
+            if is_valid:
                 valid_isolate_count += 1
                 stack.append(DirectionalStatus(level=new_level, override='neutral', isolate=True))
             else:
@@ -290,7 +297,8 @@ def apply_explicit_levels(chars: list[CharacterInfo], paragraph_embedding_level:
             ci.embedding_level = level
             _apply_override(ci, current.override)
             new_level = _least_greater_even(level)
-            if new_level <= MAX_DEPTH and overflow_isolate_count == 0 and overflow_embedding_count == 0:
+            is_valid = new_level <= MAX_DEPTH and overflow_isolate_count == 0 and overflow_embedding_count == 0
+            if is_valid:
                 valid_isolate_count += 1
                 stack.append(DirectionalStatus(level=new_level, override='neutral', isolate=True))
             else:
@@ -308,7 +316,8 @@ def apply_explicit_levels(chars: list[CharacterInfo], paragraph_embedding_level:
                 new_level = _least_greater_odd(level)
             else:
                 new_level = _least_greater_even(level)
-            if new_level <= MAX_DEPTH and overflow_isolate_count == 0 and overflow_embedding_count == 0:
+            is_valid = new_level <= MAX_DEPTH and overflow_isolate_count == 0 and overflow_embedding_count == 0
+            if is_valid:
                 valid_isolate_count += 1
                 stack.append(DirectionalStatus(level=new_level, override='neutral', isolate=True))
             else:
