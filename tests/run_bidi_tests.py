@@ -38,7 +38,7 @@ def _highlight_diff(a: list, b: list) -> tuple[str, str]:
     return fmt(a, b), fmt(b, a)
 
 # Bidi types removed by rule X9. Characters with these original types are
-# excluded from the expected levels and visual order fields in the test file.
+# shown as 'x' in the expected levels field and left out of the visual order.
 X9_TYPES = frozenset({"RLE", "LRE", "RLO", "LRO", "PDF", "BN"})
 
 
@@ -107,34 +107,27 @@ def run_test(tc: TestCase) -> tuple[bool, str]:
             f"FAIL line {tc.line_number} | dir={tc.direction} | "
             f"logical_levels length {len(logical_levels)} != text length {len(tc.text)}"
         )
-    if len(reordered_text) != len(tc.text):
+    # Characters removed by X9 are left out of the reordered text and visual order.
+    kept_count = sum(1 for ch in tc.text if unicodedata.bidirectional(ch) not in X9_TYPES)
+    if len(reordered_text) != kept_count:
         return False, (
             f"FAIL line {tc.line_number} | dir={tc.direction} | "
-            f"reordered_text length {len(reordered_text)} != text length {len(tc.text)}"
+            f"reordered_text length {len(reordered_text)} != non-X9 character count {kept_count}"
         )
-    if len(visual_order) != len(tc.text):
+    if len(visual_order) != kept_count:
         return False, (
             f"FAIL line {tc.line_number} | dir={tc.direction} | "
-            f"visual_order length {len(visual_order)} != text length {len(tc.text)}"
+            f"visual_order length {len(visual_order)} != non-X9 character count {kept_count}"
         )
 
-    actual_levels = [
-        level
-        for ch, level in zip(tc.text, logical_levels)
-        if unicodedata.bidirectional(ch) not in X9_TYPES
-    ]
-    expected_levels_filtered = [lvl for lvl in tc.expected_levels if lvl is not None]
-
-    levels_ok = actual_levels == expected_levels_filtered
+    # Both lists use None for the characters removed by X9 ('x' in the file).
+    levels_ok = logical_levels == tc.expected_levels
 
     # --- Compare paragraph level (only meaningful for auto-detect) ---
     para_level_ok = actual_para_level == tc.para_level
 
     # --- Compare visual order (by logical index, so L4 mirroring doesn't matter) ---
-    actual_order = [
-        i for i in visual_order
-        if unicodedata.bidirectional(tc.text[i]) not in X9_TYPES
-    ]
+    actual_order = visual_order
 
     order_ok = actual_order == tc.expected_order
 
@@ -146,7 +139,7 @@ def run_test(tc: TestCase) -> tuple[bool, str]:
     if not para_level_ok:
         lines.append(f"  para_level expected: {tc.para_level}  actual: {actual_para_level}")
     if not levels_ok:
-        exp_str, act_str = _highlight_diff(expected_levels_filtered, actual_levels)
+        exp_str, act_str = _highlight_diff(tc.expected_levels, logical_levels)
         lines.append(f"  levels   expected: {exp_str}")
         lines.append(f"           actual:   {act_str}")
     if not order_ok:

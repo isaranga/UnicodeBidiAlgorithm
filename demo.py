@@ -66,8 +66,9 @@ EXAMPLES = [
         "LRE/PDF explicit embedding",
         "The X1-X8 (levels) table puts the text between LRE and PDF at level 2, so the Hebrew word "
         "ends up at level 3 after I1; the X1-X9 (types) table shows X9 turning LRE and PDF into BN. "
-        "X9 removes them, so X10 leaves them out of every isolating run sequence, and the W and N "
-        "tables show only characters 1-10.",
+        "X9 removes them, so X10 leaves them out of every isolating run sequence, the W and N "
+        "tables show only characters 1-10, and from I1 on their level is x. The L2 table gives "
+        "them no visual position (x), so they are missing from the visual order and the reordered text.",
     ),
     (
         "הוא אמר: ״[LRI]Car is מכונית in Hebrew[PDI]״.[RLM]",
@@ -197,7 +198,15 @@ def run_paragraph(text: str, title: str, note: str | None, direction: str, brief
     if not brief:
         print()
     print(f"Paragraph level:  {para_level}")
-    print(f"Embedding levels: {levels}")
+    # Characters removed by rule X9 have no level (None); show them as x,
+    # as the Unicode conformance files do.
+    level_texts = []
+    for level in levels:
+        if level is None:
+            level_texts.append('x')
+        else:
+            level_texts.append(str(level))
+    print(f"Embedding levels: [{', '.join(level_texts)}]")
     print(f"Visual order:     {visual_order}")
     print(f"Reordered text:   {show_controls_as_tags(reordered)}")
     print()

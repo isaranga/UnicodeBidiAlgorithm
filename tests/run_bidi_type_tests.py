@@ -183,26 +183,27 @@ def run_test(tc: TestCase) -> tuple[bool, str]:
             f"logical_levels length {len(logical_levels)} != text length {len(text)}\n"
             f"  chars={chars_repr}"
         )
-    if len(reordered_text) != len(text):
+    # Characters removed by X9 are left out of the reordered text and visual order.
+    kept_count = sum(1 for tp in tc.types if tp not in X9_TYPES)
+    if len(reordered_text) != kept_count:
         return False, (
             f"FAIL line {tc.line_number} | dir={_MODE_NAMES[tc.para_mode]} | "
-            f"reordered_text length {len(reordered_text)} != text length {len(text)}\n"
+            f"reordered_text length {len(reordered_text)} != non-X9 character count {kept_count}\n"
             f"  chars={chars_repr}"
         )
-    if len(visual_order) != len(text):
+    if len(visual_order) != kept_count:
         return False, (
             f"FAIL line {tc.line_number} | dir={_MODE_NAMES[tc.para_mode]} | "
-            f"visual_order length {len(visual_order)} != text length {len(text)}\n"
+            f"visual_order length {len(visual_order)} != non-X9 character count {kept_count}\n"
             f"  chars={chars_repr}"
         )
 
     # --- Levels check ---
-    actual_levels = [lvl for tp, lvl in zip(tc.types, logical_levels) if tp not in X9_TYPES]
-    expected_levels_filtered = [l for l in tc.expected_levels if l is not None]
-    levels_ok = actual_levels == expected_levels_filtered
+    # Both lists use None for the characters removed by X9 ('x' in the file).
+    levels_ok = logical_levels == tc.expected_levels
 
     # --- Reorder check (by logical index, so duplicate or mirrored characters don't matter) ---
-    actual_reorder = [i for i in visual_order if tc.types[i] not in X9_TYPES]
+    actual_reorder = visual_order
     reorder_ok = actual_reorder == tc.expected_reorder
 
     if levels_ok and reorder_ok:
@@ -213,7 +214,7 @@ def run_test(tc: TestCase) -> tuple[bool, str]:
         f"  chars={chars_repr}",
     ]
     if not levels_ok:
-        exp_str, act_str = _highlight_diff(expected_levels_filtered, actual_levels)
+        exp_str, act_str = _highlight_diff(tc.expected_levels, logical_levels)
         lines.append(f"  levels   expected: {exp_str}")
         lines.append(f"           actual:   {act_str}")
     if not reorder_ok:
