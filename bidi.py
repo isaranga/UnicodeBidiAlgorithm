@@ -116,7 +116,8 @@ def determine_paragraph_embedding_level(chars: list[CharacterInfo], verbose: boo
     Returns 0 for LTR paragraph, 1 for RTL paragraph.
     """
     open_isolate_count = 0
-    paragraph_level = 0  # P3 default: LTR if no strong type is found
+    paragraph_level = 0          # P3 default: LTR if no strong type is found
+    first_strong_char = None     # the character found by P2, if any
 
     for ci in chars:
         char_type = ci.character_type
@@ -128,17 +129,28 @@ def determine_paragraph_embedding_level(chars: list[CharacterInfo], verbose: boo
         elif open_isolate_count == 0:
             if char_type in ('R', 'AL'):
                 paragraph_level = 1
+                first_strong_char = ci
                 break
             elif char_type == 'L':
                 paragraph_level = 0  # explicit for symmetry with the RTL case above
+                first_strong_char = ci
                 break
 
     if verbose:
-        # Phase P only reads character types; it does not mutate them.
-        # Both before and after columns are the same — showing current state only.
-        types = [ci.character_type for ci in chars]
+        # Phase P changes no types, so a before/after table would be empty.
+        # Instead, name the character that decided the level (P2), or say
+        # that none was found and the default applied (P3).
         print(f"=== Phase P: Paragraph Embedding Level = {paragraph_level} ===")
-        print_table("P2/P3 (read-only — no type changes)", chars, types, types)
+        if first_strong_char is not None:
+            shown_char = format_char_for_table(first_strong_char.character)
+            print(f"--- Rule P2 --- first strong character outside isolates: "
+                  f"index {first_strong_char.index} "
+                  f"(U+{ord(first_strong_char.character):04X} {shown_char}, "
+                  f"type {first_strong_char.character_type}) "
+                  f"-> level {paragraph_level}")
+        else:
+            print(f"--- Rule P3 --- no strong character outside isolates "
+                  f"-> default level {paragraph_level}")
 
     return paragraph_level
 

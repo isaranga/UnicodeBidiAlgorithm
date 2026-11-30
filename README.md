@@ -72,7 +72,7 @@ for paragraph in split_into_paragraphs("שלום\nHello"):
 
 ## Tracing the algorithm
 
-Pass `verbose=True` to see every rule as it runs. Rules that change nothing print a single line; rules that do change something print a table showing each character's index, its code point, the character itself, its type (or level) before and after the rule, and its embedding level. Changed cells are highlighted in the terminal. Phase X prints two tables, one for the levels it assigns and one for the types it changes, so that an embedding or isolate shows up even when no type changes. Rule X10 then lists the isolating run sequences, one line each, with their level, characters and `sos`/`eos`, followed by the characters removed by X9, which belong to no sequence. From rule I1 on, the tables show `x` as the level of those removed characters.
+Pass `verbose=True` to see every rule as it runs. Phase P names the first strong character, which sets the paragraph level (rule P2), or says that none was found and the default level 0 applies (rule P3). Rules that change nothing print a single line; rules that do change something print a table showing each character's index, its code point, the character itself, its type (or level) before and after the rule, and its embedding level. Changed cells are highlighted in the terminal. Phase X prints two tables, one for the levels it assigns and one for the types it changes, so that an embedding or isolate shows up even when no type changes. Rule X10 then lists the isolating run sequences, one line each, with their level, characters and `sos`/`eos`, followed by the characters removed by X9, which belong to no sequence. From rule I1 on, the tables show `x` as the level of those removed characters.
 
 ```python
 apply_bidi_algorithm("שלום 123 Hi", verbose=True)
@@ -80,6 +80,7 @@ apply_bidi_algorithm("שלום 123 Hi", verbose=True)
 
 ```text
 === Phase P: Paragraph Embedding Level = 1 ===
+--- Rule P2 --- first strong character outside isolates: index 0 (U+05E9 ש‎, type R) -> level 1
 ...
 --- Rule N1 | IRS level=1 ---
 Index     |  0   |  1   |  2   |  3   |  4   |  5   |  6   |  7   |  8   |  9   |  10  |
