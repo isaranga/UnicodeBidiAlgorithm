@@ -188,10 +188,11 @@ def _resolve_fsi_direction(chars: list[CharacterInfo], fsi_index: int) -> str:
             if depth == 0:
                 break
         elif depth == 1:
-            if t in ('R', 'AL'):
-                return 'RLI'
-            elif t == 'L':
-                return 'LRI'
+            if t in STRONG_TYPES:
+                if t == 'L':
+                    return 'LRI'
+                else:  # R or AL
+                    return 'RLI'
     return 'LRI'  # default
 
 
