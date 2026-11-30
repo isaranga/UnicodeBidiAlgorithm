@@ -1245,6 +1245,9 @@ def apply_bidi_algorithm(
     # Phase P: Determine paragraph embedding level
     if paragraph_embedding_level is not None:
         paragraph_level = paragraph_embedding_level
+        if verbose:
+            print(f"=== Phase P: Paragraph Embedding Level = {paragraph_level} ===")
+            print("--- Rule P2/P3 --- (skipped: paragraph embedding level given by the caller)")
     else:
         paragraph_level = determine_paragraph_embedding_level(chars, verbose=verbose)
 
