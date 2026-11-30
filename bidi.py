@@ -127,13 +127,12 @@ def determine_paragraph_embedding_level(chars: list[CharacterInfo], verbose: boo
             if open_isolate_count > 0:
                 open_isolate_count -= 1
         elif open_isolate_count == 0:
-            if char_type in ('R', 'AL'):
-                paragraph_level = 1
+            if char_type in STRONG_TYPES:
                 first_strong_char = ci
-                break
-            elif char_type == 'L':
-                paragraph_level = 0  # explicit for symmetry with the RTL case above
-                first_strong_char = ci
+                if char_type == 'L':
+                    paragraph_level = 0
+                else:  # R or AL
+                    paragraph_level = 1
                 break
 
     if verbose:
