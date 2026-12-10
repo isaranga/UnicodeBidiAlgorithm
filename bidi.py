@@ -416,10 +416,13 @@ def _find_matching_pdi(chars: list[CharacterInfo], initiator_index: int) -> int 
     BD9: Return the index of the PDI that matches the isolate initiator at
     initiator_index, or None if it has no matching PDI in the paragraph.
     Isolates nested inside are skipped by counting initiators and PDIs.
+    BD9 matches the characters as written, so original_type is read: a
+    directional override (X5a-X6a) may have changed an initiator's or a
+    PDI's character_type to L or R, but it is still an initiator or a PDI.
     """
-    depth = 1
+    depth = 1  # the initiator itself; 0 means its matching PDI was found
     for i in range(initiator_index + 1, len(chars)):
-        char_type = chars[i].character_type
+        char_type = chars[i].original_type
         if char_type in ISOLATE_INITIATOR_TYPES:
             depth += 1
         elif char_type == 'PDI':
@@ -441,7 +444,8 @@ def _compute_sos_eos(chars: list[CharacterInfo], first_index: int, last_index: i
     paragraph level is used instead when there is no neighbour (the start or
     end of the paragraph) and, for eos, when the sequence ends with an isolate
     initiator.  Such an initiator has no matching PDI, or the sequence would
-    have continued at its PDI.
+    have continued at its PDI.  As in BD13, the initiator test reads
+    original_type, so an initiator inside a directional override still counts.
     """
     # sos: the nearest remaining character before the sequence
     before = first_index - 1
@@ -458,7 +462,7 @@ def _compute_sos_eos(chars: list[CharacterInfo], first_index: int, last_index: i
     after = last_index + 1
     while after < len(chars) and chars[after].character_type == 'BN':
         after += 1
-    if after < len(chars) and chars[last_index].character_type not in ISOLATE_INITIATOR_TYPES:
+    if after < len(chars) and chars[last_index].original_type not in ISOLATE_INITIATOR_TYPES:
         level_after = chars[after].embedding_level
     else:
         level_after = paragraph_level
@@ -477,6 +481,10 @@ def get_isolating_run_sequences(chars: list[CharacterInfo], paragraph_level: int
     isolate initiator, continues with the run that starts with the matching
     PDI.  Characters removed by rule X9 (type BN here) belong to no level run
     and to no sequence, so the W and N rules never see them.
+
+    Isolate initiators and PDIs are recognised by original_type: BD13 is
+    about the characters as written, and a directional override (X5a-X6a)
+    may have changed their character_type to L or R.
     """
     runs = _find_level_runs(chars)
     used = [False] * len(runs)
@@ -494,7 +502,7 @@ def get_isolating_run_sequences(chars: list[CharacterInfo], paragraph_level: int
             # A run that ends with an isolate initiator continues at the
             # run that starts with its matching PDI.
             last_index = sequence_runs[-1][-1]
-            if chars[last_index].character_type not in ISOLATE_INITIATOR_TYPES:
+            if chars[last_index].original_type not in ISOLATE_INITIATOR_TYPES:
                 break
             pdi_index = _find_matching_pdi(chars, last_index)
             if pdi_index is None:
