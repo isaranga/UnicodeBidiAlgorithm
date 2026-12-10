@@ -102,10 +102,24 @@ def format_index_ranges(indices: list[int]) -> str:
     return ", ".join(parts)
 
 
+def format_irs_label(sequence_number: int, embedding_level: int) -> str:
+    """
+    Return the label that names one isolating run sequence, e.g. "IRS 2, level=0".
+
+    sequence_number counts the sequences from 1, in the order
+    bidi.get_isolating_run_sequences returns them. The same label starts the
+    sequence's line in the X10 listing and appears in the header of each of
+    its W and N tables, so that a reader can match the two, even when two
+    sequences have the same level.
+    """
+    return f"IRS {sequence_number}, level={embedding_level}"
+
+
 def print_isolating_run_sequences(sequences: list[dict], chars: list) -> None:
     """
     Print the isolating run sequences found by rule X10, one line each:
-    the sequence's level, the indices of its characters, and its sos/eos.
+    the sequence's label (its number and level, see format_irs_label), the
+    indices of its characters, and its sos/eos.
     Then list the characters removed by rule X9, which belong to no sequence.
 
     sequences is the list returned by bidi.get_isolating_run_sequences;
@@ -113,9 +127,10 @@ def print_isolating_run_sequences(sequences: list[dict], chars: list) -> None:
     read, to find the removed characters, whose type is BN).
     """
     print("=== X10: Isolating Run Sequences ===")
-    for seq in sequences:
+    for sequence_number, seq in enumerate(sequences, start=1):
+        label = format_irs_label(sequence_number, seq['embedding_level'])
         indices = format_index_ranges(seq['char_indices'])
-        print(f"IRS level={seq['embedding_level']}: characters {indices}"
+        print(f"{label}: characters {indices}"
               f" | sos={seq['sos']}, eos={seq['eos']}")
 
     removed = []
@@ -138,7 +153,7 @@ def print_table(rule_name: str, chars: list,
     and types_after are parallel lists of Bidi type strings, one entry per
     element of chars.
     irs_label, when provided, is appended to the header to identify the
-    isolating run sequence (e.g. "IRS level=2").
+    isolating run sequence (built by format_irs_label, e.g. "IRS 2, level=0").
     after_x9, when True, shows the Level of each character removed by rule
     X9 as 'x' (see format_level_for_table).  The tables of phases P and X
     leave it False, so they show the levels the X rules assigned.
