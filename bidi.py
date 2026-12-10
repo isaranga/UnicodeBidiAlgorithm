@@ -475,7 +475,9 @@ def _compute_sos_eos(chars: list[CharacterInfo], first_index: int, last_index: i
 def get_isolating_run_sequences(chars: list[CharacterInfo], paragraph_level: int) -> list[dict]:
     """
     X10: Compute the isolating run sequences (definition BD13).
-    Returns list of dicts with keys: run_indices, embedding_level, sos, eos
+    Returns list of dicts with keys: char_indices, embedding_level, sos, eos.
+    char_indices holds the positions in chars of the sequence's characters,
+    in order, across all of its level runs.
 
     A sequence starts with a level run and, while its last run ends with an
     isolate initiator, continues with the run that starts with the matching
@@ -529,7 +531,7 @@ def get_isolating_run_sequences(chars: list[CharacterInfo], paragraph_level: int
                                     sequence_level, paragraph_level)
 
         sequences.append({
-            'run_indices': all_indices,
+            'char_indices': all_indices,
             'embedding_level': sequence_level,
             'sos': sos,
             'eos': eos,
@@ -650,15 +652,15 @@ def apply_weak_rules(chars: list[CharacterInfo], sequences: list[dict],
     Returns None.
     """
     for seq in sequences:
-        run_indices = seq['run_indices']
+        char_indices = seq['char_indices']
         sos = seq['sos']
         level = seq['embedding_level']
         irs_label = f"IRS level={level}"
 
         # Extract types for this run
-        types = [chars[i].character_type for i in run_indices]
+        types = [chars[i].character_type for i in char_indices]
 
-        run_chars = [chars[i] for i in run_indices]
+        run_chars = [chars[i] for i in char_indices]
 
         # Apply W1
         before = list(types)
@@ -703,7 +705,7 @@ def apply_weak_rules(chars: list[CharacterInfo], sequences: list[dict],
             print_table("W7", run_chars, before, types, irs_label)
 
         # Write back
-        for j, i in enumerate(run_indices):
+        for j, i in enumerate(char_indices):
             chars[i].character_type = types[j]
 
 
@@ -711,17 +713,17 @@ def apply_weak_rules(chars: list[CharacterInfo], sequences: list[dict],
 # SECTION: N rules
 # ============================================================
 
-def _find_bracket_pairs(chars: list[CharacterInfo], run_indices: list[int]) -> list[tuple[int, int]]:
+def _find_bracket_pairs(chars: list[CharacterInfo], char_indices: list[int]) -> list[tuple[int, int]]:
     """
     N0: Find matching bracket pairs in the run.
     Returns list of (open_ri, close_ri) pairs sorted by open bracket position,
-    where each value is an index into run_indices (not an index into chars).
+    where each value is an index into char_indices (not an index into chars).
     Uses original characters (not types) for bracket matching.
     """
-    bracket_stack = []  # list of (close_bracket_codepoint, index_into_run_indices)
+    bracket_stack = []  # list of (close_bracket_codepoint, index_into_char_indices)
     pairs = []
 
-    for ri, idx in enumerate(run_indices):
+    for ri, idx in enumerate(char_indices):
         # N0 only applies to characters that are currently neutral (ON).
         # Characters overridden to L or R by LRO/RLO are not eligible.
         if chars[idx].character_type != 'ON':
@@ -755,7 +757,7 @@ def _find_bracket_pairs(chars: list[CharacterInfo], run_indices: list[int]) -> l
     return pairs
 
 
-def _apply_n0(chars: list[CharacterInfo], run_indices: list[int],
+def _apply_n0(chars: list[CharacterInfo], char_indices: list[int],
               sos: str, embedding_level: int) -> None:
     """
     N0: Resolve the direction of bracket pairs within an isolating run sequence.
@@ -774,7 +776,7 @@ def _apply_n0(chars: list[CharacterInfo], run_indices: list[int],
     Preconditions: W rules have already been applied (character_type reflects
     post-W state). sos is 'L' or 'R'.
     """
-    pairs = _find_bracket_pairs(chars, run_indices)
+    pairs = _find_bracket_pairs(chars, char_indices)
     if not pairs:
         return
 
@@ -785,7 +787,7 @@ def _apply_n0(chars: list[CharacterInfo], run_indices: list[int],
         # N0 R-equivalents (EN, AN)
         strong_found = None
         for pos in range(open_ri + 1, close_ri):
-            idx = run_indices[pos]
+            idx = char_indices[pos]
             t = chars[idx].character_type
             if t in STRONG_TYPES or t in R_EQUIVALENT_TYPES:
                 effective = 'R' if t in R_EQUIVALENT_TYPES else 'L'
@@ -804,7 +806,7 @@ def _apply_n0(chars: list[CharacterInfo], run_indices: list[int],
             # Use context: find last strong type before open bracket
             context = sos
             for pos in range(open_ri - 1, -1, -1):
-                idx = run_indices[pos]
+                idx = char_indices[pos]
                 t = chars[idx].character_type
                 if t in STRONG_TYPES or t in R_EQUIVALENT_TYPES:
                     context = 'R' if t in R_EQUIVALENT_TYPES else 'L'
@@ -812,21 +814,21 @@ def _apply_n0(chars: list[CharacterInfo], run_indices: list[int],
             direction = context
 
         # Set both brackets to direction
-        open_idx = run_indices[open_ri]
-        close_idx = run_indices[close_ri]
+        open_idx = char_indices[open_ri]
+        close_idx = char_indices[close_ri]
         chars[open_idx].character_type = direction
         chars[close_idx].character_type = direction
 
         # Set NSMs after open bracket
-        for pos in range(open_ri + 1, len(run_indices)):
-            idx = run_indices[pos]
+        for pos in range(open_ri + 1, len(char_indices)):
+            idx = char_indices[pos]
             if chars[idx].original_type != 'NSM':
                 break
             chars[idx].character_type = direction
 
         # Set NSMs after close bracket
-        for pos in range(close_ri + 1, len(run_indices)):
-            idx = run_indices[pos]
+        for pos in range(close_ri + 1, len(char_indices)):
+            idx = char_indices[pos]
             if chars[idx].original_type != 'NSM':
                 break
             chars[idx].character_type = direction
@@ -928,7 +930,7 @@ def apply_neutral_rules(chars: list[CharacterInfo], sequences: list[dict],
     Returns None.
     """
     for seq in sequences:
-        run_indices = seq['run_indices']
+        char_indices = seq['char_indices']
         sos = seq['sos']
         eos = seq['eos']
         level = seq['embedding_level']
@@ -936,15 +938,15 @@ def apply_neutral_rules(chars: list[CharacterInfo], sequences: list[dict],
 
         # N0: bracket pairs (modifies chars directly)
         if verbose:
-            run_chars = [chars[i] for i in run_indices]
-            before_n0 = [chars[i].character_type for i in run_indices]
-        _apply_n0(chars, run_indices, sos, level)
+            run_chars = [chars[i] for i in char_indices]
+            before_n0 = [chars[i].character_type for i in char_indices]
+        _apply_n0(chars, char_indices, sos, level)
         if verbose:
-            after_n0 = [chars[i].character_type for i in run_indices]
+            after_n0 = [chars[i].character_type for i in char_indices]
             print_table("N0", run_chars, before_n0, after_n0, irs_label)
 
         # N1
-        types = [chars[i].character_type for i in run_indices]
+        types = [chars[i].character_type for i in char_indices]
         if verbose:
             before_n1 = list(types)
         types = _apply_n1(types, sos, eos)
@@ -958,7 +960,7 @@ def apply_neutral_rules(chars: list[CharacterInfo], sequences: list[dict],
         if verbose:
             print_table("N2", run_chars, before_n2, types, irs_label)
 
-        for j, i in enumerate(run_indices):
+        for j, i in enumerate(char_indices):
             chars[i].character_type = types[j]
 
 

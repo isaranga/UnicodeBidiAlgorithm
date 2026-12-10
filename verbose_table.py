@@ -114,7 +114,7 @@ def print_isolating_run_sequences(sequences: list[dict], chars: list) -> None:
     """
     print("=== X10: Isolating Run Sequences ===")
     for seq in sequences:
-        indices = format_index_ranges(seq['run_indices'])
+        indices = format_index_ranges(seq['char_indices'])
         print(f"IRS level={seq['embedding_level']}: characters {indices}"
               f" | sos={seq['sos']}, eos={seq['eos']}")
 
