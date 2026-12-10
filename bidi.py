@@ -563,6 +563,13 @@ def _apply_w1(types: list[str], sos: str) -> list[str]:
 def _apply_w2(types: list[str], sos: str) -> list[str]:
     """W2: EN -> AN if the nearest preceding strong type (L, R, AL, or sos),
     looking back through all non-strong characters, is AL.
+
+    UAX #9 states W2 as a search backward from each EN. Instead, this
+    function makes a single pass forward and remembers in last_strong the
+    most recent strong type seen so far (starting with sos). When it reaches
+    an EN, last_strong is exactly what the backward search would find.
+    Changing an EN to AN leaves last_strong as it is, because AN is not a
+    strong type.
     """
     result = list(types)
     last_strong = sos
@@ -572,7 +579,7 @@ def _apply_w2(types: list[str], sos: str) -> list[str]:
             last_strong = t
         elif t == 'EN' and last_strong == 'AL':
             result[i] = 'AN'
-        # Non-strong types (neutrals and weak types) do not update last_strong
+        # Every other type leaves last_strong unchanged
     return result
 
 
@@ -630,16 +637,26 @@ def _apply_w6(types: list[str]) -> list[str]:
 def _apply_w7(types: list[str], sos: str) -> list[str]:
     """W7: EN -> L if the nearest preceding strong type (L or R, or sos),
     looking back through all non-strong characters, is L.
+
+    UAX #9 states W7 as a search backward from each EN. As in _apply_w2,
+    this function makes a single pass forward instead and remembers in
+    last_strong the most recent strong type seen so far (starting with sos).
+    When it reaches an EN, last_strong is exactly what the backward search
+    would find. An EN changed to L would count as a strong L for the ENs
+    after it, but that changes nothing: it is changed only when last_strong
+    is already L.
     """
     result = list(types)
     last_strong = sos
     for i in range(len(types)):
         t = result[i]
+        # Only L and R are strong here: W3 has already turned every AL into R,
+        # so this test needs no AL (unlike _apply_w2, which uses STRONG_TYPES).
         if t in ('L', 'R'):
             last_strong = t
         elif t == 'EN' and last_strong == 'L':
             result[i] = 'L'
-        # Non-strong types (neutrals and weak types) do not update last_strong
+        # Every other type leaves last_strong unchanged
     return result
 
 
