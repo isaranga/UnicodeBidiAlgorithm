@@ -677,49 +677,55 @@ def apply_weak_rules(chars: list[CharacterInfo], sequences: list[dict],
         level = seq['embedding_level']
         irs_label = format_irs_label(sequence_number, level)
 
-        # Extract types for this run
+        # The characters of this isolating run sequence, only for the verbose tables
+        if verbose:
+            sequence_chars = [chars[idx] for idx in char_indices]
+
+        # The current types of the characters of this isolating run sequence
         types = [chars[idx].character_type for idx in char_indices]
 
-        sequence_chars = [chars[idx] for idx in char_indices]
+        # Each _apply_w* helper returns a new list and leaves its argument
+        # unchanged, so after each rule `before` still holds the types the
+        # rule started from, for the verbose table.
 
         # Apply W1
-        before = list(types)
+        before = types
         types = _apply_w1(types, sos)
         if verbose:
             print_table("W1", sequence_chars, before, types, irs_label)
 
         # Apply W2
-        before = list(types)
+        before = types
         types = _apply_w2(types, sos)
         if verbose:
             print_table("W2", sequence_chars, before, types, irs_label)
 
         # Apply W3
-        before = list(types)
+        before = types
         types = _apply_w3(types)
         if verbose:
             print_table("W3", sequence_chars, before, types, irs_label)
 
         # Apply W4
-        before = list(types)
+        before = types
         types = _apply_w4(types)
         if verbose:
             print_table("W4", sequence_chars, before, types, irs_label)
 
         # Apply W5
-        before = list(types)
+        before = types
         types = _apply_w5(types)
         if verbose:
             print_table("W5", sequence_chars, before, types, irs_label)
 
         # Apply W6
-        before = list(types)
+        before = types
         types = _apply_w6(types)
         if verbose:
             print_table("W6", sequence_chars, before, types, irs_label)
 
         # Apply W7
-        before = list(types)
+        before = types
         types = _apply_w7(types, sos)
         if verbose:
             print_table("W7", sequence_chars, before, types, irs_label)
@@ -957,29 +963,36 @@ def apply_neutral_rules(chars: list[CharacterInfo], sequences: list[dict],
         level = seq['embedding_level']
         irs_label = format_irs_label(sequence_number, level)
 
-        # N0: bracket pairs (modifies chars directly)
+        # The characters of this isolating run sequence, only for the verbose tables
         if verbose:
             sequence_chars = [chars[idx] for idx in char_indices]
+
+        # N0: bracket pairs. Unlike the other rules, _apply_n0 changes the
+        # types in chars directly, so the types are read out of chars before
+        # and after it.
+        if verbose:
             before_n0 = [chars[idx].character_type for idx in char_indices]
         _apply_n0(chars, char_indices, sos, level)
         if verbose:
             after_n0 = [chars[idx].character_type for idx in char_indices]
             print_table("N0", sequence_chars, before_n0, after_n0, irs_label)
 
-        # N1
+        # _apply_n1 and _apply_n2 each return a new list and leave their
+        # argument unchanged, so after each rule `before` still holds the
+        # types the rule started from, for the verbose table.
         types = [chars[idx].character_type for idx in char_indices]
-        if verbose:
-            before_n1 = list(types)
+
+        # N1
+        before = types
         types = _apply_n1(types, sos, eos)
         if verbose:
-            print_table("N1", sequence_chars, before_n1, types, irs_label)
+            print_table("N1", sequence_chars, before, types, irs_label)
 
         # N2
-        if verbose:
-            before_n2 = list(types)
+        before = types
         types = _apply_n2(types, level)
         if verbose:
-            print_table("N2", sequence_chars, before_n2, types, irs_label)
+            print_table("N2", sequence_chars, before, types, irs_label)
 
         # Write back: types[pos] belongs to the character at chars[idx]
         for pos, idx in enumerate(char_indices):
