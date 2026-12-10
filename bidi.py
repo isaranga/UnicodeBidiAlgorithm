@@ -29,7 +29,8 @@ from typing import NamedTuple
 
 # Formatting of the verbose-mode tables; not part of the algorithm itself.
 from verbose_table import (print_table, print_isolating_run_sequences,
-                           format_char_for_table, format_level_for_table)
+                           format_char_for_table, format_level_for_table,
+                           format_irs_label)
 
 # Three lookup tables are read, at import time, from the Unicode Character
 # Database (UCD) files kept unchanged in the ucd/ folder (see ucd_data.py for how):
@@ -651,11 +652,12 @@ def apply_weak_rules(chars: list[CharacterInfo], sequences: list[dict],
     (get_isolating_run_sequences). Mutates chars[i].character_type in place.
     Returns None.
     """
-    for seq in sequences:
+    # sequence_number (counted from 1) is only used to label the verbose tables
+    for sequence_number, seq in enumerate(sequences, start=1):
         char_indices = seq['char_indices']
         sos = seq['sos']
         level = seq['embedding_level']
-        irs_label = f"IRS level={level}"
+        irs_label = format_irs_label(sequence_number, level)
 
         # Extract types for this run
         types = [chars[i].character_type for i in char_indices]
@@ -929,12 +931,13 @@ def apply_neutral_rules(chars: list[CharacterInfo], sequences: list[dict],
     (get_isolating_run_sequences). Mutates chars[i].character_type in place.
     Returns None.
     """
-    for seq in sequences:
+    # sequence_number (counted from 1) is only used to label the verbose tables
+    for sequence_number, seq in enumerate(sequences, start=1):
         char_indices = seq['char_indices']
         sos = seq['sos']
         eos = seq['eos']
         level = seq['embedding_level']
-        irs_label = f"IRS level={level}"
+        irs_label = format_irs_label(sequence_number, level)
 
         # N0: bracket pairs (modifies chars directly)
         if verbose:
