@@ -575,10 +575,10 @@ def _apply_w2(types: list[str], sos: str) -> list[str]:
     result = list(types)
     last_strong = sos
     for i in range(len(types)):
-        t = result[i]
-        if t in STRONG_TYPES:
-            last_strong = t
-        elif t == 'EN' and last_strong == 'AL':
+        current_type = result[i]
+        if current_type in STRONG_TYPES:
+            last_strong = current_type
+        elif current_type == 'EN' and last_strong == 'AL':
             result[i] = 'AN'
         # Every other type leaves last_strong unchanged
     return result
@@ -586,7 +586,7 @@ def _apply_w2(types: list[str], sos: str) -> list[str]:
 
 def _apply_w3(types: list[str]) -> list[str]:
     """W3: AL -> R."""
-    return ['R' if t == 'AL' else t for t in types]
+    return ['R' if bidi_type == 'AL' else bidi_type for bidi_type in types]
 
 
 def _apply_w4(types: list[str]) -> list[str]:
@@ -611,28 +611,29 @@ def _apply_w4(types: list[str]) -> list[str]:
 def _apply_w5(types: list[str]) -> list[str]:
     """W5: A sequence of ETs adjacent to an EN (before or after it) -> all EN."""
     result = list(types)
-    n = len(result)
-    i = 0
-    while i < n:
-        if result[i] != 'ET':
-            i += 1
+    sequence_length = len(result)
+    run_start = 0
+    while run_start < sequence_length:
+        if result[run_start] != 'ET':
+            run_start += 1
             continue
-        # result[i:j] is a maximal sequence of ETs
-        j = i
-        while j < n and result[j] == 'ET':
-            j += 1
-        en_before = i > 0 and result[i - 1] == 'EN'
-        en_after = j < n and result[j] == 'EN'
+        # Find the end of the run of ETs that starts at run_start:
+        # afterwards, result[run_start:run_end] is that whole run.
+        run_end = run_start
+        while run_end < sequence_length and result[run_end] == 'ET':
+            run_end += 1
+        en_before = run_start > 0 and result[run_start - 1] == 'EN'
+        en_after = run_end < sequence_length and result[run_end] == 'EN'
         if en_before or en_after:
-            for k in range(i, j):
-                result[k] = 'EN'
-        i = j
+            for position in range(run_start, run_end):
+                result[position] = 'EN'
+        run_start = run_end
     return result
 
 
 def _apply_w6(types: list[str]) -> list[str]:
     """W6: Remaining ES, ET, CS -> ON."""
-    return ['ON' if t in ('ES', 'ET', 'CS') else t for t in types]
+    return ['ON' if bidi_type in ('ES', 'ET', 'CS') else bidi_type for bidi_type in types]
 
 
 def _apply_w7(types: list[str], sos: str) -> list[str]:
@@ -650,12 +651,12 @@ def _apply_w7(types: list[str], sos: str) -> list[str]:
     result = list(types)
     last_strong = sos
     for i in range(len(types)):
-        t = result[i]
+        current_type = result[i]
         # Only L and R are strong here: W3 has already turned every AL into R,
         # so this test needs no AL (unlike _apply_w2, which uses STRONG_TYPES).
-        if t in ('L', 'R'):
-            last_strong = t
-        elif t == 'EN' and last_strong == 'L':
+        if current_type in ('L', 'R'):
+            last_strong = current_type
+        elif current_type == 'EN' and last_strong == 'L':
             result[i] = 'L'
         # Every other type leaves last_strong unchanged
     return result
@@ -677,9 +678,9 @@ def apply_weak_rules(chars: list[CharacterInfo], sequences: list[dict],
         irs_label = format_irs_label(sequence_number, level)
 
         # Extract types for this run
-        types = [chars[i].character_type for i in char_indices]
+        types = [chars[idx].character_type for idx in char_indices]
 
-        sequence_chars = [chars[i] for i in char_indices]
+        sequence_chars = [chars[idx] for idx in char_indices]
 
         # Apply W1
         before = list(types)
@@ -723,9 +724,9 @@ def apply_weak_rules(chars: list[CharacterInfo], sequences: list[dict],
         if verbose:
             print_table("W7", sequence_chars, before, types, irs_label)
 
-        # Write back
-        for j, i in enumerate(char_indices):
-            chars[i].character_type = types[j]
+        # Write back: types[pos] belongs to the character at chars[idx]
+        for pos, idx in enumerate(char_indices):
+            chars[idx].character_type = types[pos]
 
 
 # ============================================================
@@ -958,15 +959,15 @@ def apply_neutral_rules(chars: list[CharacterInfo], sequences: list[dict],
 
         # N0: bracket pairs (modifies chars directly)
         if verbose:
-            sequence_chars = [chars[i] for i in char_indices]
-            before_n0 = [chars[i].character_type for i in char_indices]
+            sequence_chars = [chars[idx] for idx in char_indices]
+            before_n0 = [chars[idx].character_type for idx in char_indices]
         _apply_n0(chars, char_indices, sos, level)
         if verbose:
-            after_n0 = [chars[i].character_type for i in char_indices]
+            after_n0 = [chars[idx].character_type for idx in char_indices]
             print_table("N0", sequence_chars, before_n0, after_n0, irs_label)
 
         # N1
-        types = [chars[i].character_type for i in char_indices]
+        types = [chars[idx].character_type for idx in char_indices]
         if verbose:
             before_n1 = list(types)
         types = _apply_n1(types, sos, eos)
@@ -980,8 +981,9 @@ def apply_neutral_rules(chars: list[CharacterInfo], sequences: list[dict],
         if verbose:
             print_table("N2", sequence_chars, before_n2, types, irs_label)
 
-        for j, i in enumerate(char_indices):
-            chars[i].character_type = types[j]
+        # Write back: types[pos] belongs to the character at chars[idx]
+        for pos, idx in enumerate(char_indices):
+            chars[idx].character_type = types[pos]
 
 
 # ============================================================
