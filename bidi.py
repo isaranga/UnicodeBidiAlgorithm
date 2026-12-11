@@ -74,6 +74,10 @@ EXPLICIT_EMBEDDING_TYPES = frozenset({'LRE', 'RLE', 'LRO', 'RLO'})
 X9_REMOVE_TYPES          = frozenset({'LRE', 'RLE', 'LRO', 'RLO', 'PDF', 'BN'})
 R_EQUIVALENT_TYPES       = frozenset({'R', 'AL', 'EN', 'AN'})
 
+# NI (rules N1 and N2): a neutral or an isolate formatting character,
+# that is B, S, WS, ON, LRI, RLI, FSI or PDI
+NI_TYPES                 = NEUTRAL_TYPES | ISOLATE_INITIATOR_TYPES | frozenset({'PDI'})
+
 
 # ============================================================
 # SECTION: P rules
@@ -158,6 +162,13 @@ def determine_paragraph_embedding_level(chars: list[CharacterInfo], verbose: boo
 # ============================================================
 # SECTION: X rules
 # ============================================================
+
+def _direction_of_level(level: int) -> str:
+    """Return the direction of an embedding level (BD2): 'L' if even, 'R' if odd."""
+    if level % 2 == 0:
+        return 'L'
+    return 'R'
+
 
 def _least_greater_odd(level: int) -> int:
     """Return least odd number greater than level."""
@@ -457,7 +468,7 @@ def _compute_sos_eos(chars: list[CharacterInfo], first_index: int, last_index: i
     else:
         level_before = paragraph_level
     sos_level = max(level_before, sequence_level)
-    sos = 'R' if (sos_level % 2) == 1 else 'L'
+    sos = _direction_of_level(sos_level)
 
     # eos: the nearest remaining character after the sequence
     after = last_index + 1
@@ -468,7 +479,7 @@ def _compute_sos_eos(chars: list[CharacterInfo], first_index: int, last_index: i
     else:
         level_after = paragraph_level
     eos_level = max(level_after, sequence_level)
-    eos = 'R' if (eos_level % 2) == 1 else 'L'
+    eos = _direction_of_level(eos_level)
 
     return sos, eos
 
@@ -820,7 +831,7 @@ def _apply_n0(chars: list[CharacterInfo], char_indices: list[int],
     if not pairs:
         return
 
-    embed_direction = 'R' if (embedding_level % 2) == 1 else 'L'
+    embed_direction = _direction_of_level(embedding_level)
 
     for open_pos, close_pos in pairs:
         # Scan inside bracket pair for strong types (L, R, AL) and their
@@ -896,8 +907,6 @@ def _apply_n1(types: list[str], sos: str, eos: str) -> list[str]:
     result = list(types)
     sequence_length = len(result)
 
-    NEUTRAL_SET = NEUTRAL_TYPES | ISOLATE_INITIATOR_TYPES | {'PDI'}
-
     def strong_direction(bidi_type):
         """The direction ('L' or 'R') that bidi_type counts as in N1."""
         if bidi_type in R_EQUIVALENT_TYPES:
@@ -911,11 +920,11 @@ def _apply_n1(types: list[str], sos: str, eos: str) -> list[str]:
 
     run_start = 0
     while run_start < sequence_length:
-        if result[run_start] in NEUTRAL_SET:
+        if result[run_start] in NI_TYPES:
             # Find the end of the run of NI characters that starts at run_start:
             # afterwards, result[run_start:run_end] is that whole run.
             run_end = run_start
-            while run_end < sequence_length and result[run_end] in NEUTRAL_SET:
+            while run_end < sequence_length and result[run_end] in NI_TYPES:
                 run_end += 1
 
             # Strong direction before the run (sos at the start of the sequence)
@@ -952,12 +961,10 @@ def _apply_n2(types: list[str], embedding_level: int) -> list[str]:
     `types` is not modified; a new list with resolved types is returned.
     """
     result = list(types)
-    embed_direction = 'R' if (embedding_level % 2) == 1 else 'L'
-
-    NEUTRAL_SET = NEUTRAL_TYPES | ISOLATE_INITIATOR_TYPES | {'PDI'}
+    embed_direction = _direction_of_level(embedding_level)
 
     for position in range(len(result)):
-        if result[position] in NEUTRAL_SET:
+        if result[position] in NI_TYPES:
             result[position] = embed_direction
 
     return result
