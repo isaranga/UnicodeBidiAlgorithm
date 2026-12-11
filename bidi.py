@@ -192,16 +192,16 @@ def _resolve_fsi_direction(chars: list[CharacterInfo], fsi_index: int) -> str:
     """
     depth = 1
     for i in range(fsi_index + 1, len(chars)):
-        t = chars[i].original_type
-        if t in ISOLATE_INITIATOR_TYPES:
+        char_type = chars[i].original_type
+        if char_type in ISOLATE_INITIATOR_TYPES:
             depth += 1
-        elif t == 'PDI':
+        elif char_type == 'PDI':
             depth -= 1
             if depth == 0:
                 break
         elif depth == 1:
-            if t in STRONG_TYPES:
-                if t == 'L':
+            if char_type in STRONG_TYPES:
+                if char_type == 'L':
                     return 'LRI'
                 else:  # R or AL
                     return 'RLI'
@@ -255,12 +255,12 @@ def apply_explicit_levels(chars: list[CharacterInfo], paragraph_embedding_level:
     before_levels = [paragraph_embedding_level] * len(chars)
 
     for ci in chars:
-        t = ci.character_type
+        char_type = ci.character_type
         current = stack[-1]
         level = current.level
 
         # X2: RLE pushes a new right-to-left embedding level onto the stack
-        if t == 'RLE':
+        if char_type == 'RLE':
             ci.embedding_level = level
             new_level = _least_greater_odd(level)
             # The spec's test, used by X2-X5c: the initiator "is valid" if the
@@ -273,7 +273,7 @@ def apply_explicit_levels(chars: list[CharacterInfo], paragraph_embedding_level:
                     overflow_embedding_count += 1
 
         # X3: LRE pushes a new left-to-right embedding level onto the stack
-        elif t == 'LRE':
+        elif char_type == 'LRE':
             ci.embedding_level = level
             new_level = _least_greater_even(level)
             is_valid = new_level <= MAX_DEPTH and overflow_isolate_count == 0 and overflow_embedding_count == 0
@@ -284,7 +284,7 @@ def apply_explicit_levels(chars: list[CharacterInfo], paragraph_embedding_level:
                     overflow_embedding_count += 1
 
         # X4: RLO pushes a right-to-left override level onto the stack
-        elif t == 'RLO':
+        elif char_type == 'RLO':
             ci.embedding_level = level
             new_level = _least_greater_odd(level)
             is_valid = new_level <= MAX_DEPTH and overflow_isolate_count == 0 and overflow_embedding_count == 0
@@ -295,7 +295,7 @@ def apply_explicit_levels(chars: list[CharacterInfo], paragraph_embedding_level:
                     overflow_embedding_count += 1
 
         # X5: LRO pushes a left-to-right override level onto the stack
-        elif t == 'LRO':
+        elif char_type == 'LRO':
             ci.embedding_level = level
             new_level = _least_greater_even(level)
             is_valid = new_level <= MAX_DEPTH and overflow_isolate_count == 0 and overflow_embedding_count == 0
@@ -306,7 +306,7 @@ def apply_explicit_levels(chars: list[CharacterInfo], paragraph_embedding_level:
                     overflow_embedding_count += 1
 
         # X5a: RLI pushes a right-to-left isolate entry onto the stack
-        elif t == 'RLI':
+        elif char_type == 'RLI':
             ci.embedding_level = level
             _apply_override(ci, current.override)
             new_level = _least_greater_odd(level)
@@ -318,7 +318,7 @@ def apply_explicit_levels(chars: list[CharacterInfo], paragraph_embedding_level:
                 overflow_isolate_count += 1
 
         # X5b: LRI pushes a left-to-right isolate entry onto the stack
-        elif t == 'LRI':
+        elif char_type == 'LRI':
             ci.embedding_level = level
             _apply_override(ci, current.override)
             new_level = _least_greater_even(level)
@@ -330,7 +330,7 @@ def apply_explicit_levels(chars: list[CharacterInfo], paragraph_embedding_level:
                 overflow_isolate_count += 1
 
         # X5c: FSI resolves direction first, then pushes as an isolate (like RLI or LRI)
-        elif t == 'FSI':
+        elif char_type == 'FSI':
             direction = _resolve_fsi_direction(chars, ci.index)
             ci.character_type = direction
             ci.embedding_level = level
@@ -349,7 +349,7 @@ def apply_explicit_levels(chars: list[CharacterInfo], paragraph_embedding_level:
                 overflow_isolate_count += 1
 
         # X6a: PDI closes the matching isolate entry
-        elif t == 'PDI':
+        elif char_type == 'PDI':
             if overflow_isolate_count > 0:
                 overflow_isolate_count -= 1
             elif valid_isolate_count > 0:
@@ -363,7 +363,7 @@ def apply_explicit_levels(chars: list[CharacterInfo], paragraph_embedding_level:
             _apply_override(ci, stack[-1].override)
 
         # X7: PDF closes the matching embedding entry
-        elif t == 'PDF':
+        elif char_type == 'PDF':
             if overflow_isolate_count > 0:
                 pass
             elif overflow_embedding_count > 0:
@@ -375,7 +375,7 @@ def apply_explicit_levels(chars: list[CharacterInfo], paragraph_embedding_level:
             ci.embedding_level = stack[-1].level
 
         # X8: paragraph separator resets to paragraph embedding level
-        elif t == 'B':
+        elif char_type == 'B':
             ci.embedding_level = paragraph_embedding_level
 
         # X6: all other characters get the current level; apply override type if active.
@@ -395,7 +395,8 @@ def apply_explicit_levels(chars: list[CharacterInfo], paragraph_embedding_level:
         # directional overrides (X5a-X6a, FSI resolution in X5c) and by X9.
         after_levels = [ci.embedding_level for ci in chars]
         print_table("X1-X8 (levels)", chars,
-                    [str(l) for l in before_levels], [str(l) for l in after_levels])
+                    [str(level) for level in before_levels],
+                    [str(level) for level in after_levels])
         after_types = [ci.character_type for ci in chars]
         print_table("X1-X9 (types)", chars, before_types, after_types)
 
@@ -460,22 +461,22 @@ def _compute_sos_eos(chars: list[CharacterInfo], first_index: int, last_index: i
     original_type, so an initiator inside a directional override still counts.
     """
     # sos: the nearest remaining character before the sequence
-    before = first_index - 1
-    while before >= 0 and chars[before].character_type == 'BN':
-        before -= 1
-    if before >= 0:
-        level_before = chars[before].embedding_level
+    index_before = first_index - 1
+    while index_before >= 0 and chars[index_before].character_type == 'BN':
+        index_before -= 1
+    if index_before >= 0:
+        level_before = chars[index_before].embedding_level
     else:
         level_before = paragraph_level
     sos_level = max(level_before, sequence_level)
     sos = _direction_of_level(sos_level)
 
     # eos: the nearest remaining character after the sequence
-    after = last_index + 1
-    while after < len(chars) and chars[after].character_type == 'BN':
-        after += 1
-    if after < len(chars) and chars[last_index].original_type not in ISOLATE_INITIATOR_TYPES:
-        level_after = chars[after].embedding_level
+    index_after = last_index + 1
+    while index_after < len(chars) and chars[index_after].character_type == 'BN':
+        index_after += 1
+    if index_after < len(chars) and chars[last_index].original_type not in ISOLATE_INITIATOR_TYPES:
+        level_after = chars[index_after].embedding_level
     else:
         level_after = paragraph_level
     eos_level = max(level_after, sequence_level)
@@ -765,7 +766,7 @@ def _find_bracket_pairs(chars: list[CharacterInfo], char_indices: list[int]) -> 
     BRACKET_STACK_MAX (63) opening brackets, the search stops there and the
     pairs found so far are returned.
     """
-    bracket_stack = []  # list of (close_bracket_codepoint, position in char_indices)
+    bracket_stack = []  # list of (close_code_point, position in char_indices)
     pairs = []
 
     for pos, idx in enumerate(char_indices):
@@ -774,24 +775,24 @@ def _find_bracket_pairs(chars: list[CharacterInfo], char_indices: list[int]) -> 
         if chars[idx].character_type != 'ON':
             continue
 
-        ch = chars[idx].character
-        cp = ord(ch)
+        character = chars[idx].character
+        code_point = ord(character)
 
-        if cp in OPEN_BRACKET_TO_CLOSE:
+        if code_point in OPEN_BRACKET_TO_CLOSE:
             if len(bracket_stack) >= BRACKET_STACK_MAX:
                 break  # overflow: return pairs found so far (UAX #9 BD16)
-            close_cp = OPEN_BRACKET_TO_CLOSE[cp]
-            bracket_stack.append((close_cp, pos))
+            close_code_point = OPEN_BRACKET_TO_CLOSE[code_point]
+            bracket_stack.append((close_code_point, pos))
 
-        elif cp in CLOSE_BRACKET_TO_OPEN:
+        elif code_point in CLOSE_BRACKET_TO_OPEN:
             # Search bracket_stack for matching open.
             # UAX #9 requires treating canonical equivalents as equal (e.g.
             # U+2329/U+3008 and U+232A/U+3009 are canonical equivalents).
-            cp_nfd = unicodedata.normalize('NFD', ch)
+            close_nfd = unicodedata.normalize('NFD', character)
             for stack_index in range(len(bracket_stack) - 1, -1, -1):
-                expected_close_cp, open_pos = bracket_stack[stack_index]
-                expected_nfd = unicodedata.normalize('NFD', chr(expected_close_cp))
-                if expected_nfd == cp_nfd:
+                expected_close_code_point, open_pos = bracket_stack[stack_index]
+                expected_nfd = unicodedata.normalize('NFD', chr(expected_close_code_point))
+                if expected_nfd == close_nfd:
                     # Found match
                     pairs.append((open_pos, pos))
                     # Pop the matched opening bracket and every opening bracket
@@ -800,7 +801,7 @@ def _find_bracket_pairs(chars: list[CharacterInfo], char_indices: list[int]) -> 
                     break
 
     # Sort by open bracket position
-    pairs.sort(key=lambda p: p[0])
+    pairs.sort(key=lambda pair: pair[0])
     return pairs
 
 
@@ -841,22 +842,24 @@ def _apply_n0(chars: list[CharacterInfo], char_indices: list[int],
     for open_pos, close_pos in pairs:
         # Scan inside bracket pair for strong types (L, R, AL) and their
         # N0 R-equivalents (EN, AN)
-        strong_found = None
+        # The direction of the strong types found inside: the embedding
+        # direction if any has it, else the opposite one; None if there are none.
+        direction_inside = None
         for pos in range(open_pos + 1, close_pos):
             idx = char_indices[pos]
             current_type = chars[idx].character_type
             if current_type in STRONG_TYPES or current_type in R_EQUIVALENT_TYPES:
                 char_direction = 'R' if current_type in R_EQUIVALENT_TYPES else 'L'
                 if char_direction == embed_direction:
-                    strong_found = embed_direction
+                    direction_inside = embed_direction
                     break
                 else:
-                    strong_found = char_direction
+                    direction_inside = char_direction
 
-        if strong_found is None:
+        if direction_inside is None:
             continue  # no strong type inside: leave as ON
 
-        if strong_found == embed_direction:
+        if direction_inside == embed_direction:
             direction = embed_direction
         else:
             # Use context: find last strong type before open bracket.
@@ -1107,24 +1110,26 @@ def _apply_l1(chars: list[CharacterInfo], paragraph_embedding_level: int) -> Non
     and whitespace before separators.
     Uses original_type, not character_type.
     """
-    n = len(chars)
-    _reset_set = {'WS'} | X9_REMOVE_TYPES | ISOLATE_INITIATOR_TYPES | {'PDI'}
+    # The types that L1 resets when they come before a separator or at the
+    # end of the paragraph: whitespace, the characters removed by X9, and
+    # the isolate formatting characters.
+    types_reset_by_l1 = {'WS'} | X9_REMOVE_TYPES | ISOLATE_INITIATOR_TYPES | {'PDI'}
 
     # Step 1: Any S or B: reset to paragraph_embedding_level,
     # and reset all WS/BN/isolate chars before it
-    for i in range(n):
-        ot = chars[i].original_type
-        if ot in ('S', 'B'):
+    for i in range(len(chars)):
+        original_type = chars[i].original_type
+        if original_type in ('S', 'B'):
             chars[i].embedding_level = paragraph_embedding_level
             # Reset preceding WS/BN/isolate chars
             j = i - 1
-            while j >= 0 and chars[j].original_type in _reset_set:
+            while j >= 0 and chars[j].original_type in types_reset_by_l1:
                 chars[j].embedding_level = paragraph_embedding_level
                 j -= 1
 
     # Step 2: Trailing WS/BN/isolate chars at end of paragraph
-    i = n - 1
-    while i >= 0 and chars[i].original_type in _reset_set:
+    i = len(chars) - 1
+    while i >= 0 and chars[i].original_type in types_reset_by_l1:
         chars[i].embedding_level = paragraph_embedding_level
         i -= 1
 
@@ -1144,34 +1149,34 @@ def _apply_l2(chars: list[CharacterInfo]) -> None:
         return
 
     # Identify which positions hold visible (non-X9) characters.
-    non_bn_indices = [i for i, ci in enumerate(chars)
-                      if ci.original_type not in X9_REMOVE_TYPES]
-    if not non_bn_indices:
+    visible_indices = [i for i, ci in enumerate(chars)
+                       if ci.original_type not in X9_REMOVE_TYPES]
+    if not visible_indices:
         return
 
     # Work only on the visible characters.
-    non_bn = [chars[i] for i in non_bn_indices]
-    levels = [ci.embedding_level for ci in non_bn]
+    visible_chars = [chars[i] for i in visible_indices]
+    levels = [ci.embedding_level for ci in visible_chars]
 
     max_level = max(levels)
 
     # Find lowest odd level among visible characters only.
-    odd_levels = [l for l in levels if l % 2 == 1]
+    odd_levels = [level for level in levels if level % 2 == 1]
     if not odd_levels:
         return  # no RTL content
     min_odd = min(odd_levels)
 
+    visible_count = len(visible_chars)
     for level in range(max_level, min_odd - 1, -1):
         # Find maximal runs where level >= current level
         i = 0
-        n = len(non_bn)
-        while i < n:
+        while i < visible_count:
             if levels[i] >= level:
                 j = i + 1
-                while j < n and levels[j] >= level:
+                while j < visible_count and levels[j] >= level:
                     j += 1
-                # Reverse non_bn[i:j] in-place
-                non_bn[i:j] = non_bn[i:j][::-1]
+                # Reverse visible_chars[i:j] in-place
+                visible_chars[i:j] = visible_chars[i:j][::-1]
                 # Also update our local levels copy
                 levels[i:j] = levels[i:j][::-1]
                 i = j
@@ -1180,8 +1185,9 @@ def _apply_l2(chars: list[CharacterInfo]) -> None:
 
     # Write the reordered visible characters back into the slots they
     # originally occupied.  BN characters remain at their own positions.
-    for k, idx in enumerate(non_bn_indices):
-        chars[idx] = non_bn[k]
+    # visible_chars[pos] goes back into the slot chars[idx].
+    for pos, idx in enumerate(visible_indices):
+        chars[idx] = visible_chars[pos]
 
 
 def _apply_l3(chars: list[CharacterInfo]) -> None:
@@ -1211,9 +1217,9 @@ def _apply_l4(chars: list[CharacterInfo]) -> None:
     """
     for ci in chars:
         if ci.embedding_level % 2 == 1:
-            cp = ord(ci.character)
-            if cp in BIDI_MIRROR_TABLE:
-                ci.character = chr(BIDI_MIRROR_TABLE[cp])
+            code_point = ord(ci.character)
+            if code_point in BIDI_MIRROR_TABLE:
+                ci.character = chr(BIDI_MIRROR_TABLE[code_point])
 
 
 def apply_reorder_rules(
@@ -1329,14 +1335,14 @@ def apply_bidi_algorithm(
     # Initialize CharacterInfo for each character
     chars = []
     for i, ch in enumerate(text):
-        btype = unicodedata.bidirectional(ch)
-        if not btype:
-            btype = 'L'  # UAX#9 default: unassigned characters have Bidi_Class L
+        bidi_type = unicodedata.bidirectional(ch)
+        if not bidi_type:
+            bidi_type = 'L'  # UAX#9 default: unassigned characters have Bidi_Class L
         chars.append(CharacterInfo(
             index=i,
             character=ch,
-            original_type=btype,
-            character_type=btype,
+            original_type=bidi_type,
+            character_type=bidi_type,
             embedding_level=0,
         ))
 
