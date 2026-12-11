@@ -745,6 +745,14 @@ def _find_bracket_pairs(chars: list[CharacterInfo], char_indices: list[int]) -> 
     Returns list of (open_pos, close_pos) pairs sorted by open bracket position,
     where each value is a position in char_indices (not an index into chars).
     Uses original characters (not types) for bracket matching.
+
+    Only characters whose current type (character_type) is ON can be part of
+    a pair: a bracket that a directional override (LRO/RLO) turned into L or
+    R is skipped.
+
+    If an opening bracket is found when the stack already holds
+    BRACKET_STACK_MAX (63) opening brackets, the search stops there and the
+    pairs found so far are returned.
     """
     bracket_stack = []  # list of (close_bracket_codepoint, position in char_indices)
     pairs = []
@@ -799,6 +807,12 @@ def _apply_n0(chars: list[CharacterInfo], char_indices: list[int],
 
     Mutates chars[...].character_type in place. Returns None.
 
+    The order of the pairs matters: N0 requires each pair to see the brackets
+    resolved by the pairs before it. This works because the brackets' new
+    types are written into chars at once, so the backward scan for the
+    context of a later pair reads them. Keep this in mind before changing
+    this function to return a new list, like _apply_n1 and _apply_n2.
+
     Preconditions: W rules have already been applied (character_type reflects
     post-W state). sos is 'L' or 'R'.
     """
@@ -829,7 +843,9 @@ def _apply_n0(chars: list[CharacterInfo], char_indices: list[int],
         if strong_found == embed_dir:
             direction = embed_dir
         else:
-            # Use context: find last strong type before open bracket
+            # Use context: find last strong type before open bracket.
+            # This reads chars, so it sees brackets already resolved by
+            # earlier pairs, as N0 requires.
             context = sos
             for pos in range(open_pos - 1, -1, -1):
                 idx = char_indices[pos]
@@ -874,7 +890,8 @@ def _apply_n1(types: list[str], sos: str, eos: str) -> list[str]:
     `types` is not modified; a new list with resolved types is returned.
 
     Precondition: the W rules have run, so every type that is not NI is
-    L, R, EN or AN.
+    L, R, EN or AN. If any other type is found next to a run of NI
+    characters, ValueError is raised.
     """
     result = list(types)
     n = len(result)
@@ -886,7 +903,10 @@ def _apply_n1(types: list[str], sos: str, eos: str) -> list[str]:
             return 'R'
         elif t == 'L':
             return 'L'
-        return None
+        # Not reachable when the precondition holds. Without this check, two
+        # unexpected types on both sides of a run would compare equal and the
+        # run would be resolved to a wrong value.
+        raise ValueError(f"N1: unexpected type {t!r} next to a run of NI characters")
 
     i = 0
     while i < n:
@@ -945,8 +965,12 @@ def apply_neutral_rules(chars: list[CharacterInfo], sequences: list[dict],
                         verbose: bool = False) -> None:
     """N0-N2: Resolve neutral and isolate formatting characters per isolating run sequence.
 
-    N0: Bracket pairs containing a strong character take that direction; if both
-        directions are present, the embedding direction wins.
+    N0: A bracket pair containing a strong character of the embedding direction
+        takes the embedding direction. A pair containing only strong characters
+        of the opposite direction takes the opposite direction if the strong
+        character before the opening bracket (or sos) is also opposite, and the
+        embedding direction otherwise. A pair with no strong character inside
+        is left for N1 and N2.
     N1: A run of NI characters between two strong characters of the same direction
         takes that direction.
     N2: Any remaining NI characters take the embedding direction.
