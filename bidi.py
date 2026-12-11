@@ -787,13 +787,15 @@ def _find_bracket_pairs(chars: list[CharacterInfo], char_indices: list[int]) -> 
             # Search bracket_stack for matching open.
             # UAX #9 requires treating canonical equivalents as equal (e.g.
             # U+2329/U+3008 and U+232A/U+3009 are canonical equivalents).
-            cp_nfd = unicodedata.normalize('NFD', chr(cp))
+            cp_nfd = unicodedata.normalize('NFD', ch)
             for stack_index in range(len(bracket_stack) - 1, -1, -1):
-                expected_nfd = unicodedata.normalize('NFD', chr(bracket_stack[stack_index][0]))
+                expected_close_cp, open_pos = bracket_stack[stack_index]
+                expected_nfd = unicodedata.normalize('NFD', chr(expected_close_cp))
                 if expected_nfd == cp_nfd:
                     # Found match
-                    open_pos = bracket_stack[stack_index][1]
                     pairs.append((open_pos, pos))
+                    # Pop the matched opening bracket and every opening bracket
+                    # above it: those were never closed, and BD16 drops them.
                     bracket_stack = bracket_stack[:stack_index]
                     break
 
@@ -1021,13 +1023,13 @@ def apply_neutral_rules(chars: list[CharacterInfo], sequences: list[dict],
         # types the rule started from, for the verbose table.
         types = [chars[idx].character_type for idx in char_indices]
 
-        # N1
+        # Apply N1
         before = types
         types = _apply_n1(types, sos, eos)
         if verbose:
             print_table("N1", sequence_chars, before, types, irs_label)
 
-        # N2
+        # Apply N2
         before = types
         types = _apply_n2(types, level)
         if verbose:
