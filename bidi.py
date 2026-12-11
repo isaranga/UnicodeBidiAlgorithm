@@ -777,13 +777,13 @@ def _find_bracket_pairs(chars: list[CharacterInfo], char_indices: list[int]) -> 
             # UAX #9 requires treating canonical equivalents as equal (e.g.
             # U+2329/U+3008 and U+232A/U+3009 are canonical equivalents).
             cp_nfd = unicodedata.normalize('NFD', chr(cp))
-            for si in range(len(bracket_stack) - 1, -1, -1):
-                expected_nfd = unicodedata.normalize('NFD', chr(bracket_stack[si][0]))
+            for stack_index in range(len(bracket_stack) - 1, -1, -1):
+                expected_nfd = unicodedata.normalize('NFD', chr(bracket_stack[stack_index][0]))
                 if expected_nfd == cp_nfd:
                     # Found match
-                    open_pos = bracket_stack[si][1]
+                    open_pos = bracket_stack[stack_index][1]
                     pairs.append((open_pos, pos))
-                    bracket_stack = bracket_stack[:si]
+                    bracket_stack = bracket_stack[:stack_index]
                     break
 
     # Sort by open bracket position
@@ -820,7 +820,7 @@ def _apply_n0(chars: list[CharacterInfo], char_indices: list[int],
     if not pairs:
         return
 
-    embed_dir = 'R' if (embedding_level % 2) == 1 else 'L'
+    embed_direction = 'R' if (embedding_level % 2) == 1 else 'L'
 
     for open_pos, close_pos in pairs:
         # Scan inside bracket pair for strong types (L, R, AL) and their
@@ -828,20 +828,20 @@ def _apply_n0(chars: list[CharacterInfo], char_indices: list[int],
         strong_found = None
         for pos in range(open_pos + 1, close_pos):
             idx = char_indices[pos]
-            t = chars[idx].character_type
-            if t in STRONG_TYPES or t in R_EQUIVALENT_TYPES:
-                effective = 'R' if t in R_EQUIVALENT_TYPES else 'L'
-                if effective == embed_dir:
-                    strong_found = embed_dir
+            current_type = chars[idx].character_type
+            if current_type in STRONG_TYPES or current_type in R_EQUIVALENT_TYPES:
+                char_direction = 'R' if current_type in R_EQUIVALENT_TYPES else 'L'
+                if char_direction == embed_direction:
+                    strong_found = embed_direction
                     break
                 else:
-                    strong_found = effective
+                    strong_found = char_direction
 
         if strong_found is None:
             continue  # no strong type inside: leave as ON
 
-        if strong_found == embed_dir:
-            direction = embed_dir
+        if strong_found == embed_direction:
+            direction = embed_direction
         else:
             # Use context: find last strong type before open bracket.
             # This reads chars, so it sees brackets already resolved by
@@ -849,9 +849,9 @@ def _apply_n0(chars: list[CharacterInfo], char_indices: list[int],
             context = sos
             for pos in range(open_pos - 1, -1, -1):
                 idx = char_indices[pos]
-                t = chars[idx].character_type
-                if t in STRONG_TYPES or t in R_EQUIVALENT_TYPES:
-                    context = 'R' if t in R_EQUIVALENT_TYPES else 'L'
+                current_type = chars[idx].character_type
+                if current_type in STRONG_TYPES or current_type in R_EQUIVALENT_TYPES:
+                    context = 'R' if current_type in R_EQUIVALENT_TYPES else 'L'
                     break
             direction = context
 
@@ -894,48 +894,50 @@ def _apply_n1(types: list[str], sos: str, eos: str) -> list[str]:
     characters, ValueError is raised.
     """
     result = list(types)
-    n = len(result)
+    sequence_length = len(result)
 
     NEUTRAL_SET = NEUTRAL_TYPES | ISOLATE_INITIATOR_TYPES | {'PDI'}
 
-    def strong_equiv(t):
-        if t in R_EQUIVALENT_TYPES:
+    def strong_direction(bidi_type):
+        """The direction ('L' or 'R') that bidi_type counts as in N1."""
+        if bidi_type in R_EQUIVALENT_TYPES:
             return 'R'
-        elif t == 'L':
+        elif bidi_type == 'L':
             return 'L'
         # Not reachable when the precondition holds. Without this check, two
         # unexpected types on both sides of a run would compare equal and the
         # run would be resolved to a wrong value.
-        raise ValueError(f"N1: unexpected type {t!r} next to a run of NI characters")
+        raise ValueError(f"N1: unexpected type {bidi_type!r} next to a run of NI characters")
 
-    i = 0
-    while i < n:
-        if result[i] in NEUTRAL_SET:
-            # result[i:j] is a maximal run of NI characters
-            j = i
-            while j < n and result[j] in NEUTRAL_SET:
-                j += 1
+    run_start = 0
+    while run_start < sequence_length:
+        if result[run_start] in NEUTRAL_SET:
+            # Find the end of the run of NI characters that starts at run_start:
+            # afterwards, result[run_start:run_end] is that whole run.
+            run_end = run_start
+            while run_end < sequence_length and result[run_end] in NEUTRAL_SET:
+                run_end += 1
 
-            # Strong type before the run (sos at the start of the sequence)
-            if i == 0:
-                before = sos
+            # Strong direction before the run (sos at the start of the sequence)
+            if run_start == 0:
+                direction_before = sos
             else:
-                before = strong_equiv(result[i - 1])
+                direction_before = strong_direction(result[run_start - 1])
 
-            # Strong type after the run (eos at the end of the sequence)
-            if j == n:
-                after = eos
+            # Strong direction after the run (eos at the end of the sequence)
+            if run_end == sequence_length:
+                direction_after = eos
             else:
-                after = strong_equiv(result[j])
+                direction_after = strong_direction(result[run_end])
 
             # N1: both sides agree -> resolve the NI characters to that direction
-            if before == after:
-                for k in range(i, j):
-                    result[k] = before
+            if direction_before == direction_after:
+                for position in range(run_start, run_end):
+                    result[position] = direction_before
 
-            i = j
+            run_start = run_end
         else:
-            i += 1
+            run_start += 1
 
     return result
 
@@ -950,13 +952,13 @@ def _apply_n2(types: list[str], embedding_level: int) -> list[str]:
     `types` is not modified; a new list with resolved types is returned.
     """
     result = list(types)
-    embed_dir = 'R' if (embedding_level % 2) == 1 else 'L'
+    embed_direction = 'R' if (embedding_level % 2) == 1 else 'L'
 
     NEUTRAL_SET = NEUTRAL_TYPES | ISOLATE_INITIATOR_TYPES | {'PDI'}
 
-    for i in range(len(result)):
-        if result[i] in NEUTRAL_SET:
-            result[i] = embed_dir
+    for position in range(len(result)):
+        if result[position] in NEUTRAL_SET:
+            result[position] = embed_direction
 
     return result
 
