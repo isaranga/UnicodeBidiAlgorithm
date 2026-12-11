@@ -678,8 +678,8 @@ def apply_weak_rules(chars: list[CharacterInfo], sequences: list[dict],
     """W1-W7: Resolve weak bidi types per isolating run sequence.
 
     `sequences` are the isolating run sequences computed by X10
-    (get_isolating_run_sequences). Mutates chars[i].character_type in place.
-    Returns None.
+    (get_isolating_run_sequences). Mutates the character_type of the
+    characters in chars in place. Returns None.
     """
     # sequence_number (counted from 1) is only used to label the verbose tables
     for sequence_number, seq in enumerate(sequences, start=1):
@@ -813,8 +813,11 @@ def _apply_n0(chars: list[CharacterInfo], char_indices: list[int],
          direction is found, look at the last strong type before the open
          bracket (falling back to sos) and assign that direction instead.
       2. If no strong type is found inside, leave both brackets as ON.
-      3. Set any NSMs immediately following each bracket to the same
-         direction as the bracket.
+      3. If the brackets were resolved to a direction, set the characters
+         immediately following each bracket whose original type is NSM to
+         that direction. The test reads original_type because W1 has
+         already changed these NSMs to ON, the type of the bracket before
+         them.
 
     Mutates chars[...].character_type in place. Returns None.
 
@@ -895,6 +898,9 @@ def _apply_n1(types: list[str], sos: str, eos: str) -> list[str]:
     direction takes that direction. Runs flanked by strong characters of
     differing direction are left unchanged (to be resolved by N2).
 
+    NI characters are the neutrals (B, S, WS, ON) and the isolate formatting
+    characters (LRI, RLI, FSI, PDI); see NI_TYPES.
+
     EN and AN are treated as R (strong right) for adjacency purposes.
     sos and eos supply the strong context at the edges of the sequence.
 
@@ -955,8 +961,8 @@ def _apply_n2(types: list[str], embedding_level: int) -> list[str]:
     """
     Apply UAX#9 rule N2 to a single isolating run sequence.
 
-    Any remaining NI characters (those not resolved by N1) take the
-    embedding direction.
+    Any remaining NI characters (those not resolved by N1; see NI_TYPES)
+    take the embedding direction.
 
     `types` is not modified; a new list with resolved types is returned.
     """
@@ -985,8 +991,8 @@ def apply_neutral_rules(chars: list[CharacterInfo], sequences: list[dict],
     N2: Any remaining NI characters take the embedding direction.
 
     `sequences` are the isolating run sequences computed by X10
-    (get_isolating_run_sequences). Mutates chars[i].character_type in place.
-    Returns None.
+    (get_isolating_run_sequences). Mutates the character_type of the
+    characters in chars in place. Returns None.
     """
     # sequence_number (counted from 1) is only used to label the verbose tables
     for sequence_number, seq in enumerate(sequences, start=1):
