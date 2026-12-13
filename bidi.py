@@ -240,7 +240,8 @@ def apply_explicit_levels(chars: list[CharacterInfo], paragraph_embedding_level:
                           verbose: bool = False) -> None:
     """
     X1-X9: Assign embedding levels based on explicit formatting characters.
-    Modifies chars[i].embedding_level and chars[i].character_type in place.
+    Modifies the embedding_level and character_type of the characters in
+    chars in place.
     character_type changes: characters inside a directional override (RLO/LRO)
     have their type set to 'R' or 'L'; an FSI's type becomes 'RLI' or 'LRI'
     (X5c); characters whose original_type is in X9_REMOVE_TYPES (RLE, LRE,
@@ -864,7 +865,8 @@ def _apply_n0(chars: list[CharacterInfo], char_indices: list[int],
     original_type because W1 has already changed these NSMs to ON, the type
     of the bracket before them.
 
-    Mutates chars[...].character_type in place. Returns None.
+    Mutates the character_type of the characters in chars in place.
+    Returns None.
 
     The order of the pairs matters: N0 requires each pair to see the brackets
     resolved by the pairs before it. This works because the brackets' new
@@ -1108,16 +1110,20 @@ def apply_neutral_rules(chars: list[CharacterInfo], sequences: list[dict],
 # ============================================================
 
 def _apply_i1(chars: list[CharacterInfo], verbose: bool = False) -> None:
-    """I1: For characters at an even (L) level — R goes up one, AN and EN go up two."""
+    """I1: For characters at an even (L) level — R goes up one, EN and AN go up two.
+
+    Characters removed by X9 (type BN) are skipped. Mutates the
+    embedding_level of the characters in chars in place. Returns None.
+    """
     if verbose:
         before = [format_level_for_table(char_info) for char_info in chars]
     for char_info in chars:
         if char_info.character_type == 'BN':
             continue
-        if char_info.embedding_level % 2 == 0:  # even
+        if _direction_of_level(char_info.embedding_level) == 'L':
             if char_info.character_type == 'R':
                 char_info.embedding_level += 1
-            elif char_info.character_type in ('AN', 'EN'):
+            elif char_info.character_type in ('EN', 'AN'):
                 char_info.embedding_level += 2
     if verbose:
         after = [format_level_for_table(char_info) for char_info in chars]
@@ -1125,13 +1131,17 @@ def _apply_i1(chars: list[CharacterInfo], verbose: bool = False) -> None:
 
 
 def _apply_i2(chars: list[CharacterInfo], verbose: bool = False) -> None:
-    """I2: For characters at an odd (R) level — L, EN, and AN go up one."""
+    """I2: For characters at an odd (R) level — L, EN, and AN go up one.
+
+    Characters removed by X9 (type BN) are skipped. Mutates the
+    embedding_level of the characters in chars in place. Returns None.
+    """
     if verbose:
         before = [format_level_for_table(char_info) for char_info in chars]
     for char_info in chars:
         if char_info.character_type == 'BN':
             continue
-        if char_info.embedding_level % 2 == 1:  # odd
+        if _direction_of_level(char_info.embedding_level) == 'R':
             if char_info.character_type in ('L', 'EN', 'AN'):
                 char_info.embedding_level += 1
     if verbose:
@@ -1142,19 +1152,25 @@ def _apply_i2(chars: list[CharacterInfo], verbose: bool = False) -> None:
 def apply_implicit_rules(chars: list[CharacterInfo], verbose: bool = False) -> None:
     """I1-I2: Raise embedding levels so every character resolves to its natural direction.
 
-    I1: For characters at an even (L) level — R goes up one, AN and EN go up two.
+    I1: For characters at an even (L) level — R goes up one, EN and AN go up two.
     I2: For characters at an odd (R) level — L, EN, and AN go up one.
 
     UAX #9 applies these rules to each isolating run sequence, like W and N.
     Unlike W and N, though, I1 and I2 look only at each character's own type
-    and level (no neighbours, no sos/eos), and every character belongs to
-    exactly one sequence. So they are applied here to the whole paragraph at
+    and level (no neighbours, no sos/eos), and every character not removed
+    by X9 belongs to exactly one sequence (removed characters belong to none,
+    and are skipped). So they are applied here to the whole paragraph at
     once, which gives the same levels.
+
+    I1 runs over the whole paragraph before I2 starts. This is safe because
+    no character changed by I1 is touched by I2: R moves to an odd level,
+    where I2 leaves R alone, and EN and AN move from an even level to
+    another even level, which I2 does not look at.
 
     Precondition: weak and neutral rules must have resolved all character types to
     L, R, EN, AN, or BN before this function is called. BN characters are skipped
-    and their levels are left unchanged. Mutates chars[i].embedding_level in place.
-    Returns None.
+    and their levels are left unchanged. Mutates the embedding_level of the
+    characters in chars in place. Returns None.
     """
     _apply_i1(chars, verbose=verbose)
     _apply_i2(chars, verbose=verbose)
