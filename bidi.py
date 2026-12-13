@@ -1213,8 +1213,10 @@ def _apply_l1(chars: list[CharacterInfo], paragraph_embedding_level: int) -> Non
 
 def _apply_l2(chars: list[CharacterInfo]) -> None:
     """
-    L2: From highest to lowest odd level, reverse each maximal contiguous
-    sequence of chars at that level or higher.
+    L2: For each level from the highest level in the text (odd or even)
+    down to the lowest odd level, reverse each maximal contiguous sequence
+    of chars at that level or higher.  Every level in that range is
+    visited, including levels that no character has.
 
     Characters removed by rule X9 are left out of run detection, so they
     do not split runs of visible characters at higher embedding levels.
@@ -1271,14 +1273,19 @@ def _apply_l2(chars: list[CharacterInfo]) -> None:
 
 def _apply_l3(chars: list[CharacterInfo]) -> None:
     """
-    L3: After L2 reversal, NSM combining marks at odd (RTL) embedding levels
-    may end up preceding their base character in logical order.
+    L3: Not applied.
 
-    UAX #9 does not define a programmatic fix for this; the spec delegates
-    correct rendering of combining marks to the application or rendering engine.
-    Because L2 reverses NSMs as a unit within their level run, NSMs that share
-    a level with their base character are already kept together by that step.
-    No further action is taken here.
+    In logical order a combining mark (NSM) follows its base character.
+    L2 reverses right-to-left runs, so in visual order a combining mark on
+    a right-to-left base character now comes before it.  L3 says: if the
+    rendering engine expects combining marks after their base character,
+    reverse each sequence of a base character and its combining marks
+    again.
+
+    L3 is optional, because it depends on the rendering engine, and this
+    implementation does not apply it.  The official conformance files
+    treat L3 as out of scope, so their expected orders are the ones you
+    get without it.
     """
     pass
 
@@ -1306,7 +1313,12 @@ def apply_reorder_rules(
     chars: list[CharacterInfo], verbose: bool = False
 ) -> tuple[str, list[int]]:
     """
-    L2-L4: Apply visual reordering (L1 must be applied before calling).
+    L2-L4: Reorder the characters into visual order (L2) and mirror the
+    characters that need it (L4).
+
+    L1 is not applied here: apply_bidi_algorithm applies it before calling
+    this function, because the levels just after L1 are the resolved levels
+    the algorithm returns, and they must be read before L2 reorders.
 
     Characters removed by rule X9 (RLE, LRE, RLO, LRO, PDF, BN) have no
     place in the visual order, so they are left out of both results.
