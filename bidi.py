@@ -46,10 +46,11 @@ from ucd_data import OPEN_BRACKET_TO_CLOSE, CLOSE_BRACKET_TO_OPEN, BIDI_MIRROR_T
 @dataclass
 class CharacterInfo:
     index:           int   # position in original text (never changes)
-    character:       str   # the character itself
+    character:       str   # the character in the input text (never changes)
     original_type:   str   # Bidi_Class from unicodedata.bidirectional(); set once, never mutated
     character_type:  str   # working Bidi_Class; mutated by each phase
     embedding_level: int   # assigned in X phase, adjusted in I phase
+    displayed_character: str  # the character as displayed: starts as character, L4 may mirror it
 
 
 class DirectionalStatus(NamedTuple):
@@ -1284,20 +1285,21 @@ def _apply_l3(chars: list[CharacterInfo]) -> None:
 
 def _apply_l4(chars: list[CharacterInfo]) -> None:
     """
-    L4: For each character at an odd (RTL) embedding level, replace it with
-    its mirrored form if one exists in BIDI_MIRROR_TABLE (BidiMirroring.txt).
+    L4: For each character at an odd (RTL) embedding level, display its
+    mirrored form if one exists in BIDI_MIRROR_TABLE (BidiMirroring.txt).
 
-    Mutates char_info.character in place (the only L helper that modifies the glyph
-    itself rather than character_type or embedding_level).  Some characters
-    with Bidi_Mirrored=Yes (e.g. U+221B CUBE ROOT) have no mirrored
-    counterpart character; they are left unchanged, and drawing their
-    mirrored glyph is the rendering engine's responsibility.
+    Sets char_info.displayed_character in place; char_info.character keeps
+    the character from the input text, so the verbose tables can still show
+    which character was there.  Some characters with Bidi_Mirrored=Yes
+    (e.g. U+221B CUBE ROOT) have no mirrored counterpart character; they are
+    left unchanged, and drawing their mirrored glyph is the rendering
+    engine's responsibility.  Returns None.
     """
     for char_info in chars:
         if char_info.embedding_level % 2 == 1:
             code_point = ord(char_info.character)
             if code_point in BIDI_MIRROR_TABLE:
-                char_info.character = chr(BIDI_MIRROR_TABLE[code_point])
+                char_info.displayed_character = chr(BIDI_MIRROR_TABLE[code_point])
 
 
 def apply_reorder_rules(
@@ -1309,64 +1311,71 @@ def apply_reorder_rules(
     Characters removed by rule X9 (RLE, LRE, RLO, LRO, PDF, BN) have no
     place in the visual order, so they are left out of both results.
 
+    The chars list itself stays in logical order: L2 rearranges a copy of
+    it.  The only change to chars is L4's, which sets displayed_character
+    on the characters it mirrors.
+
     Returns:
         (reordered_text, visual_order)
         reordered_text: the characters in visual order, with L4 mirroring applied
         visual_order: for each visual position, the logical index of the
             character shown there
     """
-    # L2 rearranges the list itself.  The verbose tables keep showing the
-    # characters in their original (logical) order, like every other table,
-    # so keep a copy of the list as it is now.
-    logical_chars = list(chars)
+    # L2 rearranges the list it is given.  Give it a copy, so that chars
+    # stays in logical order: the verbose tables show the characters in
+    # that order, like every other table, and so does the caller's list.
+    visual_chars = list(chars)
 
-    _apply_l2(chars)
+    _apply_l2(visual_chars)
     if verbose:
         # For each character, report its position before L2 (its logical
         # index) and its position after L2 (where it is displayed).
         # Characters removed by X9 are not displayed, so they get 'x'.
         visual_position_of = {}
         position = 0
-        for char_info in chars:
+        for char_info in visual_chars:
             if char_info.original_type not in X9_REMOVE_TYPES:
                 visual_position_of[char_info.index] = position
                 position += 1
         before_positions = []
         after_positions = []
-        for char_info in logical_chars:
+        for char_info in chars:
             before_positions.append(str(char_info.index))
             if char_info.index in visual_position_of:
                 after_positions.append(str(visual_position_of[char_info.index]))
             else:
                 after_positions.append('x')
         print("=== After L2: Visual Reorder ===")
-        print_table("L2", logical_chars, before_positions, after_positions,
+        print_table("L2", chars, before_positions, after_positions,
                     after_x9=True)
 
-    _apply_l3(chars)
+    _apply_l3(visual_chars)
 
+    # L4 looks at each character on its own, so the order of the list
+    # does not matter: apply it to chars, which is in logical order.
     if verbose:
-        before_chars = [format_char_for_table(char_info.character)
-                        for char_info in logical_chars]
+        before_chars = [format_char_for_table(char_info.displayed_character)
+                        for char_info in chars]
     _apply_l4(chars)
     if verbose:
-        after_chars = [format_char_for_table(char_info.character)
-                       for char_info in logical_chars]
+        after_chars = [format_char_for_table(char_info.displayed_character)
+                       for char_info in chars]
         print("=== After L4: Mirror ===")
-        print_table("L4", logical_chars, before_chars, after_chars,
+        print_table("L4", chars, before_chars, after_chars,
                     after_x9=True)
 
-    # The list is now in visual order.  Each CharacterInfo still remembers
-    # its logical position in char_info.index, so we can report both the displayed
-    # text (including mirrored glyphs) and where each character came from.
-    # Rule X9 removed the embedding and override controls (and BN), so they
-    # are not part of the displayed text.
+    # visual_chars holds the same CharacterInfo objects as chars, in visual
+    # order, so it sees L4's changes too.  Each CharacterInfo remembers its
+    # logical position in char_info.index, so we can report both the
+    # displayed text (including mirrored characters) and where each
+    # character came from.  Rule X9 removed the embedding and override
+    # controls (and BN), so they are not part of the displayed text.
     reordered_text = ''
     visual_order = []
-    for char_info in chars:
+    for char_info in visual_chars:
         if char_info.original_type in X9_REMOVE_TYPES:
             continue
-        reordered_text += char_info.character
+        reordered_text += char_info.displayed_character
         visual_order.append(char_info.index)
 
     return reordered_text, visual_order
@@ -1422,6 +1431,7 @@ def apply_bidi_algorithm(
             original_type=bidi_type,
             character_type=bidi_type,
             embedding_level=0,
+            displayed_character=character,
         ))
 
     # Phase P: Determine paragraph embedding level

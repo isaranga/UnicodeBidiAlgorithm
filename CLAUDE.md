@@ -59,6 +59,10 @@ levels, reordered, para_level, visual_order = apply_bidi_algorithm("Hello שלו
 - `original_type` — set once from `unicodedata.bidirectional()`, never mutated
 - `character_type` — working copy mutated in-place by each phase
 
+and two character fields:
+- `character` — the character from the input text, never mutated (the verbose tables' Codepoint and Character rows show it)
+- `displayed_character` — starts equal to `character`; L4 (`_apply_l4`) sets it to the mirrored character, and `reordered_text` is built from it
+
 ### Algorithm phases
 
 Rule P1 is `split_into_paragraphs`, which works on the raw string and runs before everything else: it splits after each type-B character (CR LF counts as one), keeping the separator at the end of its paragraph. `apply_bidi_algorithm` handles **one paragraph** (a B may only be its last character); callers with longer text call it once per paragraph. The conformance files contain no B except at the end, so P1 is not covered by them.
@@ -95,4 +99,4 @@ Characters in table cells go through `format_char_for_table`: controls and white
 - `paragraph_level` — resolved paragraph embedding level (0 = LTR, 1 = RTL)
 - `visual_order` — logical index of the character at each visual position (`reordered_text[k]` comes from `text[visual_order[k]]`); characters removed by X9 are left out, as in the conformance files' expected order. The conformance runners compare this, not characters, so mirroring and duplicate characters don't affect the order check
 
-`apply_reorder_rules` does the X9 filtering when it builds both results; `_apply_l2` leaves removed characters in their old slots of `chars`, and the verbose L2 table shows `x` as their position after reordering.
+`apply_reorder_rules` does the X9 filtering when it builds both results. It gives `_apply_l2` and `_apply_l3` a copy of the list (`visual_chars`), so the caller's `chars` stays in logical order; `_apply_l2` leaves removed characters in their old slots of that copy, and the verbose L2 table shows `x` as their position after reordering. L4 changes only `displayed_character`, so after the call `chars` is in logical order with every `character` unchanged.
