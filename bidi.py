@@ -46,10 +46,11 @@ from ucd_data import OPEN_BRACKET_TO_CLOSE, CLOSE_BRACKET_TO_OPEN, BIDI_MIRROR_T
 @dataclass
 class CharacterInfo:
     index:           int   # position in original text (never changes)
-    character:       str   # the character itself
+    character:       str   # the character in the input text (never changes)
     original_type:   str   # Bidi_Class from unicodedata.bidirectional(); set once, never mutated
     character_type:  str   # working Bidi_Class; mutated by each phase
     embedding_level: int   # assigned in X phase, adjusted in I phase
+    displayed_character: str  # the character as displayed: starts as character, L4 may mirror it
 
 
 class DirectionalStatus(NamedTuple):
@@ -83,6 +84,12 @@ R_EQUIVALENT_TYPES       = frozenset({'R', 'AL', 'EN', 'AN'})
 # NI (rules N1 and N2): a neutral or an isolate formatting character,
 # that is B, S, WS, ON, LRI, RLI, FSI or PDI
 NI_TYPES                 = NEUTRAL_TYPES | ISOLATE_INITIATOR_TYPES | frozenset({'PDI'})
+
+# Rule L1: the types whose level is reset when they come before a separator
+# or at the end of the line: whitespace, the isolate formatting characters,
+# and the characters removed by X9
+L1_RESET_TYPES           = (frozenset({'WS'}) | ISOLATE_INITIATOR_TYPES | frozenset({'PDI'})
+                            | X9_REMOVE_TYPES)
 
 
 # ============================================================
@@ -1182,48 +1189,67 @@ def apply_implicit_rules(chars: list[CharacterInfo], verbose: bool = False) -> N
 
 def _apply_l1(chars: list[CharacterInfo], paragraph_embedding_level: int) -> None:
     """
-    L1: Reset levels for segment/paragraph separators, trailing whitespace,
-    and whitespace before separators.
-    Uses original_type, not character_type.
-    """
-    # The types that L1 resets when they come before a separator or at the
-    # end of the paragraph: whitespace, the characters removed by X9, and
-    # the isolate formatting characters.
-    types_reset_by_l1 = {'WS'} | X9_REMOVE_TYPES | ISOLATE_INITIATOR_TYPES | {'PDI'}
+    L1: Reset these characters to the paragraph embedding level:
+      1. every segment separator (type S),
+      2. every paragraph separator (type B),
+      3. every sequence of whitespace, isolate formatting characters and
+         characters removed by X9 that comes before a separator,
+      4. every such sequence at the end of the line.
+    The types allowed in those sequences are L1_RESET_TYPES.  UAX #9
+    lists only whitespace and isolate formatting characters; its notes on
+    keeping the characters removed by X9 in the text (as this
+    implementation does) add them to these sequences.
 
-    # Step 1: Any S or B: reset to paragraph_embedding_level,
-    # and reset all WS/BN/isolate chars before it
+    UAX #9 applies L1 to each line of the displayed text.  This
+    implementation does no line breaking, so the whole paragraph is one
+    line, and "the end of the line" is the end of the paragraph.
+
+    Reads original_type, not character_type: earlier rules have changed
+    character_type (an override turns whitespace into L or R, X9 turns
+    removed characters into BN, and N1/N2 resolve whitespace to L or R),
+    but L1 is about the characters as written.
+
+    Mutates the embedding_level of the characters in chars in place.
+    Returns None.
+    """
+    # Items 1-3: each S or B, and the sequence of L1_RESET_TYPES
+    # characters just before it.
     for separator_index in range(len(chars)):
         original_type = chars[separator_index].original_type
         if original_type in ('S', 'B'):
             chars[separator_index].embedding_level = paragraph_embedding_level
-            # Reset preceding WS/BN/isolate chars
             index_before = separator_index - 1
-            while index_before >= 0 and chars[index_before].original_type in types_reset_by_l1:
+            while index_before >= 0 and chars[index_before].original_type in L1_RESET_TYPES:
                 chars[index_before].embedding_level = paragraph_embedding_level
                 index_before -= 1
 
-    # Step 2: Trailing WS/BN/isolate chars at end of paragraph
+    # Item 4: the sequence of L1_RESET_TYPES characters at the end of the
+    # line (here, the end of the paragraph).
     trailing_index = len(chars) - 1
-    while trailing_index >= 0 and chars[trailing_index].original_type in types_reset_by_l1:
+    while trailing_index >= 0 and chars[trailing_index].original_type in L1_RESET_TYPES:
         chars[trailing_index].embedding_level = paragraph_embedding_level
         trailing_index -= 1
 
 
 def _apply_l2(chars: list[CharacterInfo]) -> None:
     """
-    L2: From highest to lowest odd level, reverse each maximal contiguous
-    sequence of chars at that level or higher.
+    L2: For each level from the highest level in the text (odd or even)
+    down to the lowest odd level, reverse each maximal contiguous sequence
+    of chars at that level or higher.  Every level in that range is
+    visited, including levels that no character has.
+
+    UAX #9 applies L2 to each line; as in L1, the whole paragraph is one
+    line here.
 
     Characters removed by rule X9 are left out of run detection, so they
     do not split runs of visible characters at higher embedding levels.
     After reordering the visible characters, the removed characters are
     left in their original slots in the chars list; apply_reorder_rules
     leaves them out of the visual order and the reordered text.
-    """
-    if not chars:
-        return
 
+    Rearranges the chars list in place (no CharacterInfo is changed).
+    Returns None.
+    """
     # Identify which positions hold visible (non-X9) characters.
     visible_indices = [char_index for char_index, char_info in enumerate(chars)
                        if char_info.original_type not in X9_REMOVE_TYPES]
@@ -1240,10 +1266,10 @@ def _apply_l2(chars: list[CharacterInfo]) -> None:
     odd_levels = [level for level in levels if level % 2 == 1]
     if not odd_levels:
         return  # no RTL content
-    min_odd = min(odd_levels)
+    lowest_odd_level = min(odd_levels)
 
     visible_count = len(visible_chars)
-    for level in range(max_level, min_odd - 1, -1):
+    for level in range(max_level, lowest_odd_level - 1, -1):
         # Find maximal runs where level >= current level
         run_start = 0
         while run_start < visible_count:
@@ -1255,14 +1281,17 @@ def _apply_l2(chars: list[CharacterInfo]) -> None:
                     run_end += 1
                 # Reverse visible_chars[run_start:run_end] in-place
                 visible_chars[run_start:run_end] = visible_chars[run_start:run_end][::-1]
-                # Also update our local levels copy
+                # levels[k] is the level of visible_chars[k], so reverse it
+                # too: the passes for lower levels must see each level
+                # next to its own character.
                 levels[run_start:run_end] = levels[run_start:run_end][::-1]
                 run_start = run_end
             else:
                 run_start += 1
 
     # Write the reordered visible characters back into the slots they
-    # originally occupied.  BN characters remain at their own positions.
+    # originally occupied.  The characters removed by X9 stay in their own
+    # slots.
     # visible_chars[position] goes back into the slot chars[char_index].
     for position, char_index in enumerate(visible_indices):
         chars[char_index] = visible_chars[position]
@@ -1270,44 +1299,65 @@ def _apply_l2(chars: list[CharacterInfo]) -> None:
 
 def _apply_l3(chars: list[CharacterInfo]) -> None:
     """
-    L3: After L2 reversal, NSM combining marks at odd (RTL) embedding levels
-    may end up preceding their base character in logical order.
+    L3: Not applied.
 
-    UAX #9 does not define a programmatic fix for this; the spec delegates
-    correct rendering of combining marks to the application or rendering engine.
-    Because L2 reverses NSMs as a unit within their level run, NSMs that share
-    a level with their base character are already kept together by that step.
-    No further action is taken here.
+    In logical order a combining mark (NSM) follows its base character.
+    L2 reverses right-to-left runs, so in visual order a combining mark on
+    a right-to-left base character now comes before it.  L3 says: if the
+    rendering engine expects combining marks after their base character,
+    reverse each sequence of a base character and its combining marks
+    again.
+
+    L3 is optional, because it depends on the rendering engine, and this
+    implementation does not apply it.  The official conformance files
+    treat L3 as out of scope, so their expected orders are the ones you
+    get without it.
     """
     pass
 
 
 def _apply_l4(chars: list[CharacterInfo]) -> None:
     """
-    L4: For each character at an odd (RTL) embedding level, replace it with
-    its mirrored form if one exists in BIDI_MIRROR_TABLE (BidiMirroring.txt).
+    L4: For each character at an odd (RTL) embedding level, display its
+    mirrored form if one exists in BIDI_MIRROR_TABLE (BidiMirroring.txt).
 
-    Mutates char_info.character in place (the only L helper that modifies the glyph
-    itself rather than character_type or embedding_level).  Some characters
-    with Bidi_Mirrored=Yes (e.g. U+221B CUBE ROOT) have no mirrored
-    counterpart character; they are left unchanged, and drawing their
-    mirrored glyph is the rendering engine's responsibility.
+    UAX #9 asks for a mirrored glyph, that is, the same character drawn as
+    its mirror image.  Replacing the character with its mirrored partner
+    is the usual stand-in for that.  For most pairs, such as ( and ), the
+    result is exact; for some, marked [BEST FIT] in BidiMirroring.txt, the
+    partner only looks roughly like the mirror image.
+
+    Sets char_info.displayed_character in place; char_info.character keeps
+    the character from the input text, so the verbose tables can still show
+    which character was there.  Some characters with Bidi_Mirrored=Yes
+    (e.g. U+221B CUBE ROOT) have no mirrored counterpart character; they are
+    left unchanged, and drawing their mirrored glyph is the rendering
+    engine's responsibility.  Returns None.
     """
     for char_info in chars:
         if char_info.embedding_level % 2 == 1:
             code_point = ord(char_info.character)
             if code_point in BIDI_MIRROR_TABLE:
-                char_info.character = chr(BIDI_MIRROR_TABLE[code_point])
+                char_info.displayed_character = chr(BIDI_MIRROR_TABLE[code_point])
 
 
 def apply_reorder_rules(
     chars: list[CharacterInfo], verbose: bool = False
 ) -> tuple[str, list[int]]:
     """
-    L2-L4: Apply visual reordering (L1 must be applied before calling).
+    L2-L4: Reorder the characters into visual order (L2) and mirror the
+    characters that need it (L4).
+
+    L1 is not applied here: apply_bidi_algorithm applies it before calling
+    this function, because the levels just after L1 are the resolved levels
+    the algorithm returns, and they must be read before L2 reorders.
 
     Characters removed by rule X9 (RLE, LRE, RLO, LRO, PDF, BN) have no
     place in the visual order, so they are left out of both results.
+
+    The chars list itself stays in logical order: L2 rearranges a copy of
+    it.  The only change to chars is L4's, which sets displayed_character
+    on the characters it mirrors.
 
     Returns:
         (reordered_text, visual_order)
@@ -1315,58 +1365,63 @@ def apply_reorder_rules(
         visual_order: for each visual position, the logical index of the
             character shown there
     """
-    # L2 rearranges the list itself.  The verbose tables keep showing the
-    # characters in their original (logical) order, like every other table,
-    # so keep a copy of the list as it is now.
-    logical_chars = list(chars)
+    # L2 rearranges the list it is given.  Give it a copy, so that chars
+    # stays in logical order: the verbose tables show the characters in
+    # that order, like every other table, and so does the caller's list.
+    visual_chars = list(chars)
 
-    _apply_l2(chars)
+    _apply_l2(visual_chars)
     if verbose:
         # For each character, report its position before L2 (its logical
         # index) and its position after L2 (where it is displayed).
         # Characters removed by X9 are not displayed, so they get 'x'.
         visual_position_of = {}
         position = 0
-        for char_info in chars:
+        for char_info in visual_chars:
             if char_info.original_type not in X9_REMOVE_TYPES:
                 visual_position_of[char_info.index] = position
                 position += 1
         before_positions = []
         after_positions = []
-        for char_info in logical_chars:
+        for char_info in chars:
             before_positions.append(str(char_info.index))
             if char_info.index in visual_position_of:
                 after_positions.append(str(visual_position_of[char_info.index]))
             else:
                 after_positions.append('x')
         print("=== After L2: Visual Reorder ===")
-        print_table("L2", logical_chars, before_positions, after_positions,
+        print_table("L2", chars, before_positions, after_positions,
                     after_x9=True)
 
-    _apply_l3(chars)
-
+    _apply_l3(visual_chars)
     if verbose:
-        before_chars = [format_char_for_table(char_info.character)
-                        for char_info in logical_chars]
+        print("--- Rule L3 --- (not applied: optional rule, see _apply_l3)")
+
+    # L4 looks at each character on its own, so the order of the list
+    # does not matter: apply it to chars, which is in logical order.
+    if verbose:
+        before_chars = [format_char_for_table(char_info.displayed_character)
+                        for char_info in chars]
     _apply_l4(chars)
     if verbose:
-        after_chars = [format_char_for_table(char_info.character)
-                       for char_info in logical_chars]
+        after_chars = [format_char_for_table(char_info.displayed_character)
+                       for char_info in chars]
         print("=== After L4: Mirror ===")
-        print_table("L4", logical_chars, before_chars, after_chars,
+        print_table("L4", chars, before_chars, after_chars,
                     after_x9=True)
 
-    # The list is now in visual order.  Each CharacterInfo still remembers
-    # its logical position in char_info.index, so we can report both the displayed
-    # text (including mirrored glyphs) and where each character came from.
-    # Rule X9 removed the embedding and override controls (and BN), so they
-    # are not part of the displayed text.
+    # visual_chars holds the same CharacterInfo objects as chars, in visual
+    # order, so it sees L4's changes too.  Each CharacterInfo remembers its
+    # logical position in char_info.index, so we can report both the
+    # displayed text (including mirrored characters) and where each
+    # character came from.  Rule X9 removed the embedding and override
+    # controls (and BN), so they are not part of the displayed text.
     reordered_text = ''
     visual_order = []
-    for char_info in chars:
+    for char_info in visual_chars:
         if char_info.original_type in X9_REMOVE_TYPES:
             continue
-        reordered_text += char_info.character
+        reordered_text += char_info.displayed_character
         visual_order.append(char_info.index)
 
     return reordered_text, visual_order
@@ -1422,6 +1477,7 @@ def apply_bidi_algorithm(
             original_type=bidi_type,
             character_type=bidi_type,
             embedding_level=0,
+            displayed_character=character,
         ))
 
     # Phase P: Determine paragraph embedding level
