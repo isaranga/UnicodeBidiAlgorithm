@@ -59,6 +59,12 @@ class DirectionalStatus(NamedTuple):
     isolate:  bool   # directional isolate status: True if pushed by an isolate initiator
 
 
+class BracketStackEntry(NamedTuple):
+    """One entry of the opening-bracket stack used by BD16 (_find_bracket_pairs)."""
+    close_code_point: int   # the closing bracket that pairs with this opening bracket
+    open_position:    int   # position of the opening bracket in the isolating run sequence
+
+
 # ============================================================
 # SECTION: Constants
 # ============================================================
@@ -751,12 +757,39 @@ def apply_weak_rules(chars: list[CharacterInfo], sequences: list[dict],
 # SECTION: N rules
 # ============================================================
 
+def _direction_for_neutral_rules(bidi_type: str) -> str | None:
+    """
+    Return the direction ('L' or 'R') that bidi_type counts as when N0 and N1
+    look for strong types, or None if it counts as neither.
+
+    L counts as L. R and AL count as R, and so do EN and AN: they are not
+    strong types, but N0 and N1 both say that European and Arabic numbers
+    act as R. (After W3, no AL is left, but it is listed for completeness.)
+    """
+    if bidi_type == 'L':
+        return 'L'
+    if bidi_type in R_EQUIVALENT_TYPES:
+        return 'R'
+    return None
+
+
 def _find_bracket_pairs(chars: list[CharacterInfo], char_indices: list[int]) -> list[tuple[int, int]]:
     """
-    N0: Find matching bracket pairs in the isolating run sequence.
-    Returns list of (open_position, close_position) pairs sorted by open bracket position,
-    where each value is a position in char_indices (not an index into chars).
-    Uses original characters (not types) for bracket matching.
+    BD16: Find the bracket pairs of one isolating run sequence (step a of N0).
+
+    char_indices holds the indices into chars of the sequence's characters,
+    in order; the characters removed by X9 are not among them. chars is only
+    read, never changed.
+
+    Returns a list of (open_position, close_position) pairs sorted by open
+    bracket position, where each value is a position in char_indices (not an
+    index into chars).
+
+    Brackets are matched by code point, using the pairs in BidiBrackets.txt,
+    not by bidi type. A closing bracket also matches an opening bracket whose
+    partner is canonically equivalent to it (U+232A and U+3009, for example).
+    When a closing bracket matches, the opening brackets pushed after its
+    partner are dropped: they were never closed.
 
     Only characters whose current type (character_type) is ON can be part of
     a pair: a bracket that a directional override (LRO/RLO) turned into L or
@@ -766,12 +799,13 @@ def _find_bracket_pairs(chars: list[CharacterInfo], char_indices: list[int]) -> 
     BRACKET_STACK_MAX (63) opening brackets, the search stops there and the
     pairs found so far are returned.
     """
-    bracket_stack = []  # list of (close_code_point, position in char_indices)
+    bracket_stack = []  # list of BracketStackEntry, most recent last
     pairs = []
 
     for position, char_index in enumerate(char_indices):
-        # N0 only applies to characters that are currently neutral (ON).
-        # Characters overridden to L or R by LRO/RLO are not eligible.
+        # BD14/BD15 count a character as a bracket only while its current
+        # type is ON. An override (X6) may have turned a bracket into L or R;
+        # such a character is not a bracket here.
         if chars[char_index].character_type != 'ON':
             continue
 
@@ -780,27 +814,28 @@ def _find_bracket_pairs(chars: list[CharacterInfo], char_indices: list[int]) -> 
 
         if code_point in OPEN_BRACKET_TO_CLOSE:
             if len(bracket_stack) >= BRACKET_STACK_MAX:
-                break  # overflow: return pairs found so far (UAX #9 BD16)
+                break  # overflow: return pairs found so far (BD16)
             close_code_point = OPEN_BRACKET_TO_CLOSE[code_point]
-            bracket_stack.append((close_code_point, position))
+            bracket_stack.append(BracketStackEntry(close_code_point, position))
 
         elif code_point in CLOSE_BRACKET_TO_OPEN:
-            # Search bracket_stack for matching open.
-            # UAX #9 requires treating canonical equivalents as equal (e.g.
+            # Search bracket_stack, from the top down, for the matching open.
+            # BD16 compares the brackets up to canonical equivalence (e.g.
             # U+2329/U+3008 and U+232A/U+3009 are canonical equivalents).
             close_nfd = unicodedata.normalize('NFD', character)
             for stack_index in range(len(bracket_stack) - 1, -1, -1):
-                expected_close_code_point, open_position = bracket_stack[stack_index]
-                expected_nfd = unicodedata.normalize('NFD', chr(expected_close_code_point))
+                entry = bracket_stack[stack_index]
+                expected_nfd = unicodedata.normalize('NFD', chr(entry.close_code_point))
                 if expected_nfd == close_nfd:
                     # Found match
-                    pairs.append((open_position, position))
+                    pairs.append((entry.open_position, position))
                     # Pop the matched opening bracket and every opening bracket
                     # above it: those were never closed, and BD16 drops them.
                     bracket_stack = bracket_stack[:stack_index]
                     break
 
-    # Sort by open bracket position
+    # The pairs were found in the order of their closing brackets. BD16 sorts
+    # them by opening bracket, the order in which N0 must resolve them.
     pairs.sort(key=lambda pair: pair[0])
     return pairs
 
@@ -810,17 +845,24 @@ def _apply_n0(chars: list[CharacterInfo], char_indices: list[int],
     """
     N0: Resolve the direction of bracket pairs within an isolating run sequence.
 
-    For each bracket pair (in open-bracket order):
-      1. Scan inside for strong types (L, R, AL, EN, AN). If the embedding
-         direction is found, assign it to both brackets. If only the opposite
-         direction is found, look at the last strong type before the open
-         bracket (falling back to sos) and assign that direction instead.
-      2. If no strong type is found inside, leave both brackets as ON.
-      3. If the brackets were resolved to a direction, set the characters
-         immediately following each bracket whose original type is NSM to
-         that direction. The test reads original_type because W1 has
-         already changed these NSMs to ON, the type of the bracket before
-         them.
+    The steps follow the lettering of N0 in the spec. Throughout, EN and AN
+    count as R (see _direction_for_neutral_rules).
+      a. Find the bracket pairs (BD16, _find_bracket_pairs). Then, for each
+         pair, in the order of their opening brackets:
+      b. If a strong type of the embedding direction is found inside the
+         pair, set both brackets to the embedding direction.
+      c. Otherwise, if a strong type of the opposite direction is found
+         inside, look back from the opening bracket for the first strong
+         type (falling back to sos):
+           c.1. if it is also opposite, set both brackets to the opposite
+                direction;
+           c.2. otherwise, set both brackets to the embedding direction.
+      d. Otherwise (no strong type inside), leave both brackets as ON.
+    Finally, as the note at the end of N0 asks, if the brackets were set to a
+    direction, the characters immediately following each bracket whose
+    original type is NSM are set to that direction too. The test reads
+    original_type because W1 has already changed these NSMs to ON, the type
+    of the bracket before them.
 
     Mutates chars[...].character_type in place. Returns None.
 
@@ -833,45 +875,49 @@ def _apply_n0(chars: list[CharacterInfo], char_indices: list[int],
     Preconditions: W rules have already been applied (character_type reflects
     post-W state). sos is 'L' or 'R'.
     """
+    # N0 step a: find the bracket pairs
     pairs = _find_bracket_pairs(chars, char_indices)
     if not pairs:
         return
 
-    embed_direction = _direction_of_level(embedding_level)
+    embedding_direction = _direction_of_level(embedding_level)
 
     for open_position, close_position in pairs:
-        # Scan inside bracket pair for strong types (L, R, AL) and their
-        # N0 R-equivalents (EN, AN)
-        # The direction of the strong types found inside: the embedding
-        # direction if any has it, else the opposite one; None if there are none.
+        # Look inside the pair for strong types (EN and AN counting as R).
+        # direction_inside ends up as the embedding direction if any strong
+        # type inside has it, else the opposite direction if any has that,
+        # else None.
         direction_inside = None
         for position in range(open_position + 1, close_position):
             char_index = char_indices[position]
-            current_type = chars[char_index].character_type
-            if current_type in STRONG_TYPES or current_type in R_EQUIVALENT_TYPES:
-                char_direction = 'R' if current_type in R_EQUIVALENT_TYPES else 'L'
-                if char_direction == embed_direction:
-                    direction_inside = embed_direction
-                    break
-                else:
-                    direction_inside = char_direction
+            char_direction = _direction_for_neutral_rules(chars[char_index].character_type)
+            if char_direction is None:
+                continue
+            if char_direction == embedding_direction:
+                direction_inside = embedding_direction
+                break
+            direction_inside = char_direction
 
         if direction_inside is None:
-            continue  # no strong type inside: leave as ON
+            continue  # N0 step d: no strong type inside, leave both brackets as ON
 
-        if direction_inside == embed_direction:
-            direction = embed_direction
+        if direction_inside == embedding_direction:
+            # N0 step b
+            direction = embedding_direction
         else:
-            # Use context: find last strong type before open bracket.
+            # N0 step c: find the first strong type before the opening bracket.
             # This reads chars, so it sees brackets already resolved by
             # earlier pairs, as N0 requires.
             context = sos
             for position in range(open_position - 1, -1, -1):
                 char_index = char_indices[position]
-                current_type = chars[char_index].character_type
-                if current_type in STRONG_TYPES or current_type in R_EQUIVALENT_TYPES:
-                    context = 'R' if current_type in R_EQUIVALENT_TYPES else 'L'
+                char_direction = _direction_for_neutral_rules(chars[char_index].character_type)
+                if char_direction is not None:
+                    context = char_direction
                     break
+            # One assignment covers both c.1 and c.2: the context is either
+            # the opposite direction (c.1: use it) or the embedding direction
+            # (c.2: use the embedding direction), so it is the answer either way.
             direction = context
 
         # Set both brackets to direction
@@ -880,6 +926,8 @@ def _apply_n0(chars: list[CharacterInfo], char_indices: list[int],
         chars[open_char_index].character_type = direction
         chars[close_char_index].character_type = direction
 
+        # The note at the end of N0: NSMs (by original type) after each bracket
+        # take the bracket's new direction.
         # Set NSMs after open bracket
         for position in range(open_position + 1, len(char_indices)):
             char_index = char_indices[position]
@@ -897,7 +945,8 @@ def _apply_n0(chars: list[CharacterInfo], char_indices: list[int],
 
 def _apply_n1(types: list[str], sos: str, eos: str) -> list[str]:
     """
-    Apply UAX#9 rule N1 to a single isolating run sequence.
+    N1: Resolve the runs of NI characters of one isolating run sequence
+    whose two sides have the same direction.
 
     A run of NI characters between two strong characters of the same
     direction takes that direction. Runs flanked by strong characters of
@@ -906,8 +955,9 @@ def _apply_n1(types: list[str], sos: str, eos: str) -> list[str]:
     NI characters are the neutrals (B, S, WS, ON) and the isolate formatting
     characters (LRI, RLI, FSI, PDI); see NI_TYPES.
 
-    EN and AN are treated as R (strong right) for adjacency purposes.
-    sos and eos supply the strong context at the edges of the sequence.
+    EN and AN count as R here, as N1 says European and Arabic numbers act as
+    R (see _direction_for_neutral_rules). sos and eos, each 'L' or 'R', stand
+    in for the strong type before the first character and after the last.
 
     `types` is not modified; a new list with resolved types is returned.
 
@@ -918,16 +968,15 @@ def _apply_n1(types: list[str], sos: str, eos: str) -> list[str]:
     new_types = list(types)
     sequence_length = len(new_types)
 
-    def strong_direction(bidi_type):
-        """The direction ('L' or 'R') that bidi_type counts as in N1."""
-        if bidi_type in R_EQUIVALENT_TYPES:
-            return 'R'
-        elif bidi_type == 'L':
-            return 'L'
-        # Not reachable when the precondition holds. Without this check, two
-        # unexpected types on both sides of a run would compare equal and the
-        # run would be resolved to a wrong value.
-        raise ValueError(f"N1: unexpected type {bidi_type!r} next to a run of NI characters")
+    def direction_of_type_beside_run(bidi_type):
+        """The direction ('L' or 'R') of bidi_type, the type just before or after a run of NI characters."""
+        direction = _direction_for_neutral_rules(bidi_type)
+        if direction is None:
+            # Not reachable when the precondition holds. Without this check,
+            # two unexpected types on both sides of a run would compare equal
+            # and the run would be resolved to a wrong value.
+            raise ValueError(f"N1: unexpected type {bidi_type!r} next to a run of NI characters")
+        return direction
 
     run_start = 0
     while run_start < sequence_length:
@@ -942,13 +991,13 @@ def _apply_n1(types: list[str], sos: str, eos: str) -> list[str]:
             if run_start == 0:
                 direction_before = sos
             else:
-                direction_before = strong_direction(new_types[run_start - 1])
+                direction_before = direction_of_type_beside_run(new_types[run_start - 1])
 
             # Strong direction after the run (eos at the end of the sequence)
             if run_end == sequence_length:
                 direction_after = eos
             else:
-                direction_after = strong_direction(new_types[run_end])
+                direction_after = direction_of_type_beside_run(new_types[run_end])
 
             # N1: both sides agree -> resolve the NI characters to that direction
             if direction_before == direction_after:
@@ -964,19 +1013,22 @@ def _apply_n1(types: list[str], sos: str, eos: str) -> list[str]:
 
 def _apply_n2(types: list[str], embedding_level: int) -> list[str]:
     """
-    Apply UAX#9 rule N2 to a single isolating run sequence.
+    N2: Resolve the remaining NI characters of one isolating run sequence
+    to the embedding direction.
 
     Any remaining NI characters (those not resolved by N1; see NI_TYPES)
-    take the embedding direction.
+    take the embedding direction: the direction of embedding_level, the
+    level shared by every character of the isolating run sequence (not the
+    paragraph level).
 
     `types` is not modified; a new list with resolved types is returned.
     """
     new_types = list(types)
-    embed_direction = _direction_of_level(embedding_level)
+    embedding_direction = _direction_of_level(embedding_level)
 
     for position in range(len(new_types)):
         if new_types[position] in NI_TYPES:
-            new_types[position] = embed_direction
+            new_types[position] = embedding_direction
 
     return new_types
 
@@ -985,14 +1037,19 @@ def apply_neutral_rules(chars: list[CharacterInfo], sequences: list[dict],
                         verbose: bool = False) -> None:
     """N0-N2: Resolve neutral and isolate formatting characters per isolating run sequence.
 
+    In N0 and N1, "strong" includes EN and AN, which count as R
+    (see _direction_for_neutral_rules).
+
     N0: A bracket pair containing a strong character of the embedding direction
         takes the embedding direction. A pair containing only strong characters
         of the opposite direction takes the opposite direction if the strong
         character before the opening bracket (or sos) is also opposite, and the
         embedding direction otherwise. A pair with no strong character inside
-        is left for N1 and N2.
+        is left for N1 and N2. NSMs right after a resolved bracket take its
+        direction.
     N1: A run of NI characters between two strong characters of the same direction
-        takes that direction.
+        takes that direction; sos and eos count as the strong characters at
+        the edges of the sequence.
     N2: Any remaining NI characters take the embedding direction.
 
     `sequences` are the isolating run sequences computed by X10
@@ -1024,6 +1081,9 @@ def apply_neutral_rules(chars: list[CharacterInfo], sequences: list[dict],
         # _apply_n1 and _apply_n2 each return a new list and leave their
         # argument unchanged, so after each rule `before` still holds the
         # types the rule started from, for the verbose table.
+
+        # The current types of the characters of this isolating run sequence.
+        # They are read after N0, so N1 sees the brackets N0 resolved.
         types = [chars[char_index].character_type for char_index in char_indices]
 
         # Apply N1
