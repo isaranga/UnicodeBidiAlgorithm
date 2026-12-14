@@ -6,7 +6,8 @@ Unicode version caveat: This implementation targets Unicode 17.0.
   Bracket pairs and mirrored characters are read from BidiBrackets.txt and
   BidiMirroring.txt in the ucd/ folder (currently Unicode 17.0.0).
   Character Bidi_Class values come from Python's unicodedata module,
-  which reflects the Unicode version bundled with your Python build.
+  which reflects the Unicode version bundled with your Python build:
+  Unicode 17.0 from Python 3.15 on, Unicode 16.0 in Python 3.14.
 
 Usage:
     from bidi import apply_bidi_algorithm, split_into_paragraphs
@@ -1512,13 +1513,15 @@ def apply_bidi_algorithm(
     for index, character in enumerate(text):
         bidi_type = unicodedata.bidirectional(character)
         if not bidi_type:
-            # unicodedata gives no Bidi_Class for code points that are
-            # unassigned in its Unicode version (which may be older than
-            # 17.0). Treating them all as L is a simplification: the Unicode
-            # Character Database (DerivedBidiClass.txt) gives some unassigned
-            # ranges another default, such as R in the Hebrew block, AL in
-            # the Arabic blocks, ET for currency symbols and BN for
-            # noncharacters and default ignorable code points.
+            # Before Python 3.15, unicodedata gives no Bidi_Class for code
+            # points that are unassigned in its Unicode version (16.0 in
+            # Python 3.14). Treating them all as L is a simplification: the
+            # Unicode Character Database (DerivedBidiClass.txt) gives some
+            # unassigned ranges another default, such as R in the Hebrew
+            # block, AL in the Arabic blocks, ET for currency symbols and BN
+            # for noncharacters and default ignorable code points. From
+            # Python 3.15 on, unicodedata gives those defaults itself, so
+            # this branch is never taken.
             bidi_type = 'L'
         chars.append(CharacterInfo(
             index=index,

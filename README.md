@@ -10,7 +10,7 @@ The bidi algorithm decides how text that mixes left-to-right scripts (Latin, Cyr
 
 ## Quick start
 
-Requires Python 3.10+ (developed with 3.13). No installation is needed:
+Requires Python 3.10+. Python 3.15+ is recommended, because its Unicode data matches the Unicode 17.0 this project targets (see [Scope and caveats](#scope-and-caveats)). No installation is needed:
 
 ```bash
 git clone <this repo>
@@ -130,7 +130,11 @@ Some things to know when reading the code:
 
 - `apply_bidi_algorithm` treats its input as a single paragraph. Split longer text with `split_into_paragraphs` (rule P1) first, as the command-line demo does. The official conformance files contain no paragraph separator except at the end of a test, so they do not check P1.
 - Line breaking is not handled: the L rules treat the whole input as one line.
-- Bidi classes come from Python's `unicodedata` module, so they follow the Unicode version built into your Python, which may be older than 17.0 (for example, Python 3.14 uses Unicode 16.0). Characters added in later Unicode versions may then get the wrong bidi class.
+- Bidi classes come from Python's `unicodedata` module, so they follow the Unicode version built into your Python. Python 3.15 and later use Unicode 17.0, and give every code point its bidi class, including the default class the Unicode Character Database assigns to unassigned code points. Older versions fall short in two ways (Python 3.14, for example, uses Unicode 16.0):
+  - Characters added in Unicode 17.0 are unknown to them and get class L.
+  - Unassigned code points also get class L, though the Unicode Character Database gives some of them another default class, such as R in the Hebrew block or AL in the Arabic blocks.
+
+  The official conformance files pass on both 3.14 and 3.15: they contain none of the characters affected.
 - Rule L3 (combining marks) is not applied. After L2, a combining mark on a right-to-left letter comes before that letter. L3 is optional: it puts the mark back after the letter only for renderers that expect that order. The conformance files treat L3 as out of scope.
 - Rule L4 (mirroring, for example `(` → `)` in right-to-left text) swaps the characters listed in BidiMirroring.txt. Some mirrored characters, such as `∛`, have no mirrored counterpart character, so drawing them mirrored is left to the renderer.
 
