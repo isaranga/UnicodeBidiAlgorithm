@@ -93,6 +93,19 @@ L1_RESET_TYPES           = (frozenset({'WS'}) | ISOLATE_INITIATOR_TYPES | frozen
 
 
 # ============================================================
+# SECTION: Shared helpers
+# ============================================================
+#
+# Helpers used by the rules of more than one phase.
+
+def _direction_of_level(level: int) -> str:
+    """Return the embedding direction of an embedding level (BD3): 'L' if even, 'R' if odd."""
+    if level % 2 == 0:
+        return 'L'
+    return 'R'
+
+
+# ============================================================
 # SECTION: P rules
 # ============================================================
 #
@@ -175,13 +188,6 @@ def determine_paragraph_embedding_level(chars: list[CharacterInfo], verbose: boo
 # ============================================================
 # SECTION: X rules
 # ============================================================
-
-def _direction_of_level(level: int) -> str:
-    """Return the direction of an embedding level (BD2): 'L' if even, 'R' if odd."""
-    if level % 2 == 0:
-        return 'L'
-    return 'R'
-
 
 def _least_greater_odd(level: int) -> int:
     """Return least odd number greater than level."""
@@ -1335,7 +1341,7 @@ def _apply_l4(chars: list[CharacterInfo]) -> None:
     engine's responsibility.  Returns None.
     """
     for char_info in chars:
-        if char_info.embedding_level % 2 == 1:
+        if _direction_of_level(char_info.embedding_level) == 'R':
             code_point = ord(char_info.character)
             if code_point in BIDI_MIRROR_TABLE:
                 char_info.displayed_character = chr(BIDI_MIRROR_TABLE[code_point])
