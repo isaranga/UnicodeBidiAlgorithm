@@ -59,9 +59,9 @@ levels, reordered, para_level, visual_order = apply_bidi_algorithm("Hello שלו
 
 The characters removed by rule X9 (the embedding and override controls LRE, RLE, LRO, RLO and PDF, and type BN) have no level: their entry in `levels` is `None` (the demo prints it as `x`), so that `levels` still lines up with the input. They are left out of `reordered` and `visual_order`.
 
-By default the paragraph direction is detected from the first strong character (rules P2–P3). Pass `paragraph_embedding_level=0` or `1` to force it.
+By default the paragraph direction is detected from the first strong character (rules P2–P3). Pass `paragraph_embedding_level=0` or `1` to force it (any other value raises `ValueError`).
 
-`apply_bidi_algorithm` handles one paragraph. If your text may contain several (for example, several lines), split it first with `split_into_paragraphs` (rule P1) and run each part; each paragraph then gets its own direction:
+`apply_bidi_algorithm` handles one paragraph, and raises `ValueError` if a paragraph separator appears anywhere but at the end. If your text may contain several paragraphs (for example, several lines), split it first with `split_into_paragraphs` (rule P1) and run each part; each paragraph then gets its own direction:
 
 ```python
 from bidi import apply_bidi_algorithm, split_into_paragraphs
