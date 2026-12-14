@@ -65,7 +65,7 @@ and two character fields:
 
 ### Algorithm phases
 
-Rule P1 is `split_into_paragraphs`, which works on the raw string and runs before everything else: it splits after each type-B character (CR LF counts as one), keeping the separator at the end of its paragraph. `apply_bidi_algorithm` handles **one paragraph** (a B may only be its last character); callers with longer text call it once per paragraph. The conformance files contain no B except at the end, so P1 is not covered by them.
+Rule P1 is `split_into_paragraphs`, which works on the raw string and runs before everything else: it splits after each type-B character (CR LF counts as one), keeping the separator at the end of its paragraph. `apply_bidi_algorithm` handles **one paragraph** (a B may only be its last character); callers with longer text call it once per paragraph. It raises `ValueError` if a B comes earlier, or if `paragraph_embedding_level` is not `None`, 0 or 1. It treats the paragraph as a single line (no line breaking), so L1 and L2 run once over the whole paragraph. Code points with no Bidi_Class in `unicodedata` (unassigned in its Unicode version) get type L; this is a simplification, since DerivedBidiClass.txt gives some unassigned ranges R, AL, ET or BN. The conformance files contain no B except at the end, so P1 is not covered by them.
 
 `apply_bidi_algorithm` orchestrates these steps in order, each corresponding to a section of UAX #9:
 

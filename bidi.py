@@ -1443,9 +1443,23 @@ def apply_bidi_algorithm(
     only appear as its last character. Split longer text with
     split_into_paragraphs (rule P1) and call this function on each part.
 
+    The whole paragraph is treated as one line. UAX #9 applies rules L1 and
+    L2 to each line after the paragraph has been broken into lines; this
+    implementation does no line breaking, so a paragraph that would wrap
+    onto several lines on screen is still reordered as a single line.
+
     Args:
+        text: the paragraph to process.
+        verbose: if True, print a table for each rule application, so that
+            every step of the algorithm can be traced.
         paragraph_embedding_level: If provided (0 or 1), use this as the paragraph
             embedding level instead of running the P2/P3 auto-detection rules.
+            UAX #9 allows this as a higher-level protocol (rule HL1).
+
+    Raises:
+        ValueError: if paragraph_embedding_level is not None, 0 or 1, or if
+            a paragraph separator (type B) appears before the last character
+            (the CR of a final CR LF is allowed: CR LF is one separator).
 
     Returns:
         (logical_levels, reordered_text, paragraph_level, visual_order)
@@ -1458,6 +1472,28 @@ def apply_bidi_algorithm(
             character shown there (so reordered_text[k] comes from text[visual_order[k]]);
             the characters removed by X9 have no visual position
     """
+    # Check the two preconditions given in the docstring, so that breaking
+    # them gives a clear error instead of a result that only looks valid.
+    if paragraph_embedding_level not in (None, 0, 1):
+        raise ValueError(f"paragraph_embedding_level must be None, 0 or 1, "
+                         f"not {paragraph_embedding_level!r}")
+    # A separator may only be the last character, except that CR LF counts
+    # as a single separator (as in split_into_paragraphs), so a CR may come
+    # just before a final LF.
+    for index, character in enumerate(text[:-1]):
+        if unicodedata.bidirectional(character) != 'B':
+            continue
+        is_cr_of_final_cr_lf = (character == '\r' and index == len(text) - 2
+                                and text[-1] == '\n')
+        if not is_cr_of_final_cr_lf:
+            raise ValueError(f"paragraph separator U+{ord(character):04X} at index "
+                             f"{index}: the text holds more than one paragraph; "
+                             f"split it first with split_into_paragraphs (rule P1)")
+
+    # Empty text has no characters to resolve or reorder. Its paragraph
+    # level is the one given by the caller, or else P3's default, 0 (no
+    # strong character was found). Nothing is printed, even in verbose
+    # mode, because no rule has anything to act on.
     if not text:
         if paragraph_embedding_level is not None:
             empty_level = paragraph_embedding_level
@@ -1467,12 +1503,19 @@ def apply_bidi_algorithm(
 
     # Initialize CharacterInfo for each character
     chars = []
-    for i, character in enumerate(text):
+    for index, character in enumerate(text):
         bidi_type = unicodedata.bidirectional(character)
         if not bidi_type:
-            bidi_type = 'L'  # UAX#9 default: unassigned characters have Bidi_Class L
+            # unicodedata gives no Bidi_Class for code points that are
+            # unassigned in its Unicode version (which may be older than
+            # 17.0). Treating them all as L is a simplification: the Unicode
+            # Character Database (DerivedBidiClass.txt) gives some unassigned
+            # ranges another default, such as R in the Hebrew block, AL in
+            # the Arabic blocks, ET for currency symbols and BN for
+            # noncharacters and default ignorable code points.
+            bidi_type = 'L'
         chars.append(CharacterInfo(
-            index=i,
+            index=index,
             character=character,
             original_type=bidi_type,
             character_type=bidi_type,
@@ -1516,9 +1559,12 @@ def apply_bidi_algorithm(
     apply_implicit_rules(chars, verbose=verbose)
 
     # Phase L: Reordering
-    # L1 resets S/B and trailing whitespace to the paragraph level; those
-    # reset levels are part of the "resolved" levels that conformance tests
-    # check.  Apply L1 now, capture levels, then run L2-L4 for reordering.
+    # L1 resets some levels to the paragraph level: each segment separator
+    # (S) and paragraph separator (B), and any run of the types in
+    # L1_RESET_TYPES (whitespace, isolate formatting characters, characters
+    # removed by X9) just before one of them or at the end of the line.
+    # Those reset levels are part of the "resolved" levels that conformance
+    # tests check.  Apply L1 now, capture levels, then run L2-L4 for reordering.
     if verbose:
         before_levels = [format_level_for_table(char_info) for char_info in chars]
     _apply_l1(chars, paragraph_level)
